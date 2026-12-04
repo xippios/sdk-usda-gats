@@ -9,8 +9,8 @@ one with core's ``UnknownCode``, naming the closest known codes, or example code
 none is close (``params``). The same check covers the customs district a task keeps after
 the call, the UN Trade ``reporter_code``, which GATS answers with ``[]`` when unknown
 (``get_un_trade_exports/unknown_reporter.json``), and the UN Trade filters
-``partner_country_code`` and a six-digit ``hs6_code``, and the ``region_code`` that
-``list_countries`` filters by. The reasons below go into
+``partner_country_code`` and a six-digit ``hs6_code``, and the ``region_code`` and the
+``country_parent_code`` that ``list_countries`` filters by. The reasons below go into
 ``UnknownCode``'s message as its ``reason=``, before core's closing sentence, that the
 packaged list is out of date if upstream added the code since; the customs-district reason
 is written inline in ``params.validate_customs_district_id``. A refusal that points to a
@@ -23,6 +23,7 @@ __all__ = [
     "DISTRICTS_TASK",
     "HS6_REASON",
     "HS6_TASK",
+    "PARENT_REASON",
     "PARTNER_REASON",
     "REGIONS_TASK",
     "REGION_REASON",
@@ -50,6 +51,17 @@ REGION_REASON = (
 the 15 packaged regions holds at least one of the 322 packaged countries, so a region the
 list lacks is one no country record carries, and the filter would answer an empty list
 (https://github.com/xippios/sdk-usda-gats/issues/31)."""
+
+PARENT_REASON = (
+    "list_countries keeps the countries whose countryParentCode is country_parent_code, and "
+    "every countryParentCode of the packaged countries list is a code of that list, so a code "
+    "it lacks would keep no country, and the package refuses it."
+)
+"""Why ``list_countries`` refuses a ``country_parent_code`` the packaged countries list lacks:
+each of the 322 packaged records names a listed code as its ``countryParentCode``, 256 codes
+in all, so a code the list lacks is one no record names, and the filter would answer an
+empty list (https://github.com/xippios/sdk-usda-gats/issues/38). A listed code that no record
+names, a child such as ``A2``, answers the empty list."""
 
 PARTNER_REASON = (
     "GATS answers an unknown partner code with an empty result, the same as a partner "

@@ -53,6 +53,9 @@ result.meta.retrieved_at
 
 releases = get_census_release_dates(ProductType.X)  # X exports, M imports
 releases.data[0]  # statistical_year_month="202608", release_time_stamp=2026-10-06 08:00 (naive)
+releases.meta.vintage  # "2026-10-06T08:00:00": the list's newest release, filtered or not
+newer = get_census_release_dates(ProductType.X, since="2026-09-03T08:00:00")
+[r.statistical_year_month for r in newer.data]  # ["202608"]: the months released since
 this_year = get_census_release_dates(ProductType.X, statistical_year_month="2026")
 len(this_year.data)  # 8: 202608 back to 202601; an unreleased or pre-1967 year gives []
 ```
@@ -118,7 +121,11 @@ release time parsed and kept without a zone, since FAS states none for its relea
 with `meta.published_at_naive` set; `get_census_release_dates` returns them as upstream
 states them, every month's or, with `statistical_year_month`, one year's or one month's, a
 prefix of upstream's field of that name applied after the one request and recorded in
-`meta.request`.
+`meta.request`. Its `meta.vintage` is the newest release time of the whole list, filtered or
+not, and `meta.published_at` that time, naive. `since` takes that text back and keeps the
+months released strictly later, an equal time being no newer, so a caller stores the vintage
+and polls for what changed; a `since` with a time zone, or one that is no ISO date and time,
+is refused before the request, since GATS prints its release times without one.
 
 ### Month series
 
@@ -235,13 +242,17 @@ from xippios.usda.gats.enums import UnitOfMeasureId
 
 list_countries(search="CHN").data  # [Country(country_code="CH", ..., iso3_code="CHN", ...)]
 list_countries(region_code="R05").data  # CA, GL, MX, SB, US (North America)
+list_countries(country_parent_code="AS").data  # AS, A2, CK, HM, KT, NF: Australia's codes
 list_hs6_commodities(hs6_code="0201").data  # the three HS6 codes of heading 0201
 UnitOfMeasureId.KILOGRAMS  # 47, the unit id of the data records
 ```
 
-`list_regions()` (15), `list_countries(*, region_code=None, search=None)` (322 codes,
-current and discontinued; `search` on the code, the name, the ISO and the GENC code, and a
-`region_code` the packaged regions list lacks refused naming the closest),
+`list_regions()` (15), `list_countries(*, region_code=None, search=None,
+country_parent_code=None)` (322 codes, current and discontinued; `search` on the code, the
+name, the ISO and the GENC code, a `region_code` the packaged regions list lacks refused
+naming the closest, and `country_parent_code`, upstream's `countryParentCode`, keeping a
+parent and its children, none for a child such as `A2`, a code the countries list lacks
+refused the same way),
 `list_hs6_commodities(*, search=None, hs6_code=None)` (2,909; `search` on the code, the
 name and the description, `hs6_code` a prefix of the code, as `list_commodities`'
 `hs10_code`), `list_units_of_measure()` (108, ids 0 to 107, which `enums.UnitOfMeasureId`
@@ -293,7 +304,8 @@ per partner and HS6 code, 3,980 rows for Iceland's 2019 exports), and
 reporter-years in the exports list). `usda_gats_list_countries` has a cap of its own, 400
 rows or 100,000 bytes, so its 322 codes arrive whole. `usda_gats_get_census_release_dates`
 returns the newest 200 months, more than sixteen years, with a note that says so and names
-`statistical_year_month`, which keeps one year's months or one month, and `offset`. Every
+`statistical_year_month`, which keeps one year's months or one month, `since`, which keeps
+the months released after an earlier call's vintage, and `offset`. Every
 answer names its codes in `meta.names`, the partners, reporters, districts, HS6 codes and
 units, from the packaged lists, and those it was asked for too, so an answer without rows
 names them. `--http` serves streamable HTTP instead of stdio.
@@ -331,8 +343,8 @@ server, per process.
 | `GATSData_GetCustomsDistrictsExports` (`customsDistrictExports/partnerCode/{partnerCode}/year/{year}/month/{month}`) | `get_customs_district_exports(partner_code, year, month, *, hs10_code=None, customs_district_id=None)` | `usda_gats_get_customs_district_exports` | alpha |
 | `GATSData_GetCustomsDistrictsImports` (`customsDistrictImports/partnerCode/{partnerCode}/year/{year}/month/{month}`) | `get_customs_district_imports(partner_code, year, month, *, hs10_code=None, customs_district_id=None)` | `usda_gats_get_customs_district_imports` | alpha |
 | `GATSData_GetCustomsDistrictsReExports` (`customsDistrictReExports/partnerCode/{partnerCode}/year/{year}/month/{month}`) | `get_customs_district_reexports(partner_code, year, month, *, hs10_code=None, customs_district_id=None)` | `usda_gats_get_customs_district_reexports` | alpha |
-| `GATSData_GetCensusExportDataReleaseInfo` (`census/data/exports/dataReleaseDates`) | `get_census_release_dates("X", *, statistical_year_month=None)`; read by the exports and re-exports tasks and series too | `usda_gats_get_census_release_dates` | alpha |
-| `GATSData_GetCensusImportDataReleaseInfo` (`census/data/imports/dataReleaseDates`) | `get_census_release_dates("M", *, statistical_year_month=None)`; read by the imports tasks and series too | `usda_gats_get_census_release_dates` | alpha |
+| `GATSData_GetCensusExportDataReleaseInfo` (`census/data/exports/dataReleaseDates`) | `get_census_release_dates("X", *, statistical_year_month=None, since=None)`; read by the exports and re-exports tasks and series too | `usda_gats_get_census_release_dates` | alpha |
+| `GATSData_GetCensusImportDataReleaseInfo` (`census/data/imports/dataReleaseDates`) | `get_census_release_dates("M", *, statistical_year_month=None, since=None)`; read by the imports tasks and series too | `usda_gats_get_census_release_dates` | alpha |
 | `GATSData_GetUNTradeExports` (`UNTradeExports/reporterCode/{reporterCode}/year/{year}`) | `get_un_exports(reporter_code, year, *, partner_country_code=None, hs6_code=None)` | `usda_gats_get_un_exports` | frozen, last release 2021-01-18 |
 | `GATSData_GetUNTradeImports` (`UNTradeImports/reporterCode/{reporterCode}/year/{year}`) | `get_un_imports(reporter_code, year, *, partner_country_code=None, hs6_code=None)` | `usda_gats_get_un_imports` | frozen, last release 2021-01-18 |
 | `GATSData_GetUNTradeReExports` (`UNTradeReExports/reporterCode/{reporterCode}/year/{year}`) | `get_un_reexports(reporter_code, year, *, partner_country_code=None, hs6_code=None)` | `usda_gats_get_un_reexports` | frozen, last release 2021-01-18 |
@@ -340,7 +352,7 @@ server, per process.
 | `GATSData_GetUNTradeImportDataReleaseInfo` (`UNTrade/data/imports/dataReleaseDates`) | `get_un_release_dates("M", *, reporter_code=None, statistical_year=None)`; read by the UN imports task too | `usda_gats_get_un_release_dates` | frozen, last release 2021-01-18 |
 | `GATSData_GetCommodities` (`commodities`) | `list_commodities(*, search=None, hs10_code=None, product_type=None)`, live, cached for a day | `usda_gats_list_commodities` | alpha |
 | `GATSData_GetRegions` (`regions`) | `list_regions()`, packaged as `reference/regions.json` | `usda_gats_list_regions` | alpha |
-| `GATSData_GetCountries` (`countries`) | `list_countries(*, region_code=None, search=None)`, packaged as `reference/countries.json`, which checks the Census `partner_code` and the UN Trade `reporter_code` and `partner_country_code` filter | `usda_gats_list_countries` | alpha |
+| `GATSData_GetCountries` (`countries`) | `list_countries(*, region_code=None, search=None, country_parent_code=None)`, packaged as `reference/countries.json`, which checks the Census `partner_code` and the UN Trade `reporter_code` and `partner_country_code` filter | `usda_gats_list_countries` | alpha |
 | `GATSData_GetHS6Commodities` (`HS6Commodities`) | `list_hs6_commodities(*, search=None, hs6_code=None)`, packaged as `reference/HS6Commodities.json`, which checks a six-digit UN Trade `hs6_code` | `usda_gats_list_hs6_commodities` | alpha |
 | `GATSData_GetUnitsOfMeasure` (`unitsOfMeasure`) | `list_units_of_measure()`, packaged as `reference/unitsOfMeasure.json`; `enums.UnitOfMeasureId` | `usda_gats_list_units_of_measure` | alpha |
 | `GATSData_GetCustomsDistricts` (`customsDistricts`) | `list_customs_districts()`, packaged as `reference/customsDistricts.json`, which checks `customs_district_id` | `usda_gats_list_customs_districts` | alpha |

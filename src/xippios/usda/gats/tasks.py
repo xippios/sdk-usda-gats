@@ -60,11 +60,25 @@ shift it by hours in an as-of store, so a consumer that knows the publisher's zo
 it.
 ``get_census_release_dates`` returns every month's time as upstream states it, or one
 statistical year's months or one month (``statistical_year_month``, a prefix of the field
-of that name, a filter applied after the one request and recorded in ``meta.request``),
-and leaves ``vintage`` and ``published_at`` empty,
-since it answers no single release; its ``meta.retrieved_at`` is the time the client's
-cache stored the list when the cache answered (conventions §4), else the time the list
-arrived.
+of that name, a filter applied after the one request and recorded in ``meta.request``), or
+the months released after an earlier call's vintage (``since``, below); its
+``meta.retrieved_at`` is the time the client's cache stored the list when the cache answered
+(conventions §4), else the time the list arrived.
+
+Change detection. ``get_census_release_dates`` sets ``meta.vintage`` to the newest
+``releaseTimeStamp`` of the whole list as upstream states it, and ``meta.published_at`` to
+that time, naive, with ``meta.published_at_naive`` set, filtered or not: the newest release
+that the answer holds (conventions §4), ``"2026-10-06T08:00:00"`` for both Census lists as
+recorded. ``since``
+takes that text back and keeps the records released strictly later, an equal time being no
+newer, by core's ``newer_than`` handed the package's own reader, ``params.validate_since``,
+which reads the text with ``datetime.fromisoformat`` and refuses a time with a zone or a
+text it cannot read before the request (conventions §4; sdk-core ADR-0052; ADR-0061,
+decision 4). An answer with nothing newer still carries the vintage, the marker to store for
+the next call, and every record carries its release time, so none is kept for want of one.
+``get_un_release_dates`` keeps both empty and takes no ``since``: the UN Trade feed is
+frozen, and a frozen feed's list of release dates is no single release (conventions §4;
+sdk-core ADR-0041, decision 10), so it holds no vintage to take back.
 
 The three Census series tasks, ``get_census_export_series``, ``get_census_import_series`` and
 ``get_census_reexport_series``, answer one partner over a range of months from the same wrappers
@@ -155,14 +169,18 @@ fetch date is none. ``list_commodities`` is the exception: the HS10 list, 24,936
 7.6 MB, is not packaged, so it makes one live request (``GATSData_GetCommodities``),
 which the client keeps for a day (``_client.COMMODITIES_TTL``); its ``meta.retrieved_at``
 is when the list was fetched, from the cache's stored time on a hit, and ``vintage``
-stays empty. The lists' filters (``search``, ``region_code``, ``hs6_code``, ``hs10_code``,
-``product_type``) only select records, which keep upstream's order and values;
+stays empty. The lists' filters (``search``, ``region_code``, ``country_parent_code``,
+``hs6_code``, ``hs10_code``, ``product_type``) only select records, which keep upstream's
+order and values;
 ``meta.request`` carries those given and leaves out one not given. ``meta.total`` stays
 unset: upstream reports no count. A filter that no record can match is refused rather than
 answered with an empty list (https://github.com/xippios/sdk-usda-gats/issues/31): a
 ``region_code`` the packaged regions list lacks, before any request and naming the closest,
-since each of the 15 packaged regions holds a packaged country, and a ``product_type`` that
-no record of the HS10 list carries, once the list is read, naming the four it carries.
+since each of the 15 packaged regions holds a packaged country, a ``country_parent_code``
+the packaged countries list lacks, the same way, since every ``countryParentCode`` is a
+listed code, and a ``product_type`` that no record of the HS10 list carries, once the list
+is read, naming the four it carries. A listed code that no record names as its parent, a
+child such as ``A2``, keeps no country.
 """
 
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
@@ -183,12 +201,18 @@ from xippios.core import (
     fetch_periods,
     matches,
     names_codes,
+    newer_than,
     sync,
 )
 
 from xippios.usda.gats import api
 from xippios.usda.gats._client import SOURCE
-from xippios.usda.gats.errors import REGION_REASON, REGIONS_TASK, UN_PARTNER_REASON
+from xippios.usda.gats.errors import (
+    PARENT_REASON,
+    REGION_REASON,
+    REGIONS_TASK,
+    UN_PARTNER_REASON,
+)
 from xippios.usda.gats.models import (
     CensusExport,
     CensusImport,
@@ -221,6 +245,7 @@ from xippios.usda.gats.params import (
     validate_hs10_code,
     validate_partner_month,
     validate_reporter_code,
+    validate_since,
     validate_statistical_year_month,
     validate_year,
 )
@@ -310,11 +335,12 @@ MCP_INSTRUCTIONS = (
 RELEASE_DATES_NOTE = (
     "the list runs newest first, so the rows shown are the latest released months; "
     "200 months reach back more than sixteen years; filter by statistical_year_month, a "
-    "year such as '1987' or a month such as '198706', to see the rest"
+    "year such as '1987' or a month such as '198706', to see the rest, or by since, the "
+    "meta.vintage of an earlier call, to see the months released after it"
 )
-"""What a cut release-date list tells the agent: which months it got and its one filter,
-``statistical_year_month``, which keeps one year's months, twelve at most, or one month
-(sdk-core ADR-0038)."""
+"""What a cut release-date list tells the agent: which months it got and its two filters,
+``statistical_year_month``, which keeps one year's months, twelve at most, or one month, and
+``since``, which keeps the months released after a vintage (sdk-core ADR-0038)."""
 
 UN_DATA_NOTE = (
     "filter by partner_country_code, e.g. 'US' (United States), or by hs6_code, a full code "
@@ -329,10 +355,10 @@ UN_RELEASE_DATES_NOTE = (
 """What a cut UN Trade release-date list tells the agent: its order and its two filters."""
 
 COUNTRIES_NOTE = (
-    "filter by region_code, e.g. 'R40' (East Asia), or by search on the code, the name or "
-    "the ISO or GENC code to see the rest"
+    "filter by region_code, e.g. 'R40' (East Asia), by country_parent_code, e.g. 'AS' "
+    "(Australia), or by search on the code, the name or the ISO or GENC code to see the rest"
 )
-"""What a cut countries list would tell the agent: its two filters. The cap of its own
+"""What a cut countries list would tell the agent: its three filters. The cap of its own
 lets the 322 packaged codes through whole, so only a list grown past it is cut."""
 
 HS6_NOTE = (
@@ -1176,7 +1202,7 @@ async def _series[R: _Coded](
     held = [code for code in codes if not last or code <= last]
     if not held:
         note = leaf_note(partner_code, ended, whole=True)
-        meta = _series_meta(endpoint, None, COUNTRIES.packaged.fetched, request, [note])
+        meta = _newest_meta(endpoint, None, COUNTRIES.packaged.fetched, request, [note])
         return [], meta
     listed = await _releases(product_type)
     releases, fetched = listed.payload, listed.retrieved_at
@@ -1205,21 +1231,25 @@ async def _series[R: _Coded](
         if data is not None or not wanted
         else max(release.release_time_stamp for release in found.values() if release is not None)
     )
-    meta = _series_meta(endpoint, newest, retrieved_at, request, notes)
+    meta = _newest_meta(endpoint, newest, retrieved_at, request, notes)
     return records, meta
 
 
-def _series_meta(
+def _newest_meta(
     endpoint: str,
     newest: datetime | None,
     retrieved_at: datetime,
     request: dict[str, object],
-    notes: Sequence[str],
+    notes: Sequence[str] = (),
 ) -> ResultMeta:
-    """``ResultMeta`` of a Census series: ``vintage`` the newest release time, if any.
+    """``ResultMeta`` with ``vintage`` the newest release time an answer holds, if any.
 
-    ``newest`` is ``None`` for the re-exports series, whose list is another flow's, and for
-    a series that requested no month; ``notes`` name the months it passed over.
+    A Census series' newest among its months, or a Census release list's newest among all
+    its records, filtered or not; ``vintage`` is the time written back with ``isoformat()``,
+    upstream's text, and ``published_at`` the time, naive and flagged (sdk-core ADR-0041,
+    decision 2). ``newest`` is ``None`` for the re-exports series, whose list is another
+    flow's, for a series that requested no month and for a release list without a record;
+    ``notes`` name the months a series passed over.
     """
     return ResultMeta(
         source=SOURCE,
@@ -1419,7 +1449,10 @@ async def get_census_reexport_series_async(
 
 
 async def get_census_release_dates_async(
-    product_type: ProductType, *, statistical_year_month: str | None = None
+    product_type: ProductType,
+    *,
+    statistical_year_month: str | None = None,
+    since: str | None = None,
 ) -> Result[list[DataReleaseInfo]]:
     """When GATS last released each month of US Census exports or imports: poll for releases.
 
@@ -1427,12 +1460,12 @@ async def get_census_release_dates_async(
     716 months as recorded: ``statistical_year_month`` and ``release_time_stamp``, the time of
     the month's latest release, as upstream states it, without a time zone
     (``2026-10-06T08:00:00`` for 2026-08). A month the annual revision corrected carries the
-    revision's time. Compare it with a stored one to fetch only the months that changed; the
-    exports and imports tasks give their month's time as ``meta.vintage``, their series the
-    newest among their months, and the re-export and customs-district forms none. One request,
-    kept by the client for an hour, the filter applied after it; ``meta.retrieved_at`` is when
-    it was fetched. ``meta.published_at`` and ``meta.vintage`` stay empty: the list is no
-    single release.
+    revision's time. ``meta.vintage`` is the whole list's newest time, filtered or not, and
+    ``meta.published_at`` that time, naive: pass it as ``since`` to get only the months
+    released after it. The exports and imports tasks give their month's time as
+    ``meta.vintage``, their series the newest among their months, and the re-export and
+    customs-district forms none. One request, kept by the client for an hour, the filters
+    applied after it; ``meta.retrieved_at`` is when it was fetched.
 
     Args:
         product_type: Which list, by upstream's ``productType`` code: ``"X"`` exports
@@ -1446,30 +1479,46 @@ async def get_census_release_dates_async(
             list lacks, before 1967 or not released yet, gives an empty list. ``None`` (the
             default) keeps every month. Applied after the one request; the months come
             newest first.
+        since: Keep only the months whose ``release_time_stamp`` is strictly later than this
+            time, the ``meta.vintage`` text of an earlier call, e.g.
+            ``"2026-09-03T08:00:00"`` (``"202608"`` alone as recorded): an ISO date and time
+            without a time zone, as GATS prints it; a date alone, ``"2026-10-06"``, is its
+            midnight. A release at exactly that time is no newer, so the newest time keeps
+            none. A text with a zone (``"...Z"``, ``"...+00:00"``) or one that is no date and
+            time is refused before the request. ``None`` (the default) keeps every month.
+            Applied after the one request, with ``statistical_year_month``.
     """
     code = _product_type(product_type)
     if statistical_year_month is not None:
         validate_statistical_year_month(statistical_year_month)
-    if code is ProductType.X:
-        endpoint = "GATSData_GetCensusExportDataReleaseInfo"
-        listed = await api.get_census_export_data_release_info()
-    else:
-        endpoint = "GATSData_GetCensusImportDataReleaseInfo"
-        listed = await api.get_census_import_data_release_info()
+    if since is not None:
+        validate_since(since)  # refused before the request
+    endpoint = RELEASE_LISTS[code][1]
+    listed = await _releases(code)
     releases, retrieved_at = listed.payload, listed.retrieved_at
     selected = [
-        r
-        for r in releases
+        release
+        for release in newer_than(
+            since, releases, released=_release_time_stamp, read=validate_since
+        )
         if statistical_year_month is None
-        or r.statistical_year_month.startswith(statistical_year_month)
+        or release.statistical_year_month.startswith(statistical_year_month)
     ]
-    meta = ResultMeta(
-        source=SOURCE,
-        endpoint=endpoint,
-        retrieved_at=retrieved_at,
-        request={"product_type": code.value, "statistical_year_month": statistical_year_month},
-    )
-    return Result(data=selected, meta=meta)
+    newest = max((release.release_time_stamp for release in releases), default=None)
+    request: dict[str, object] = {
+        "product_type": code.value,
+        "statistical_year_month": statistical_year_month,
+        "since": since,
+    }
+    return Result(data=selected, meta=_newest_meta(endpoint, newest, retrieved_at, request))
+
+
+def _release_time_stamp(release: DataReleaseInfo) -> datetime:
+    """A release record's ``release_time_stamp``, ``newer_than``'s ``released=``.
+
+    Naive, as GATS prints it, so it compares with what ``params.validate_since`` reads.
+    """
+    return release.release_time_stamp
 
 
 def _un_check(
@@ -2086,8 +2135,12 @@ async def list_regions_async() -> Result[list[Region]]:
     return Result(data=regions, meta=packaged.meta(SOURCE))
 
 
+@names_codes(country_parent_code=COUNTRIES)
 async def list_countries_async(
-    *, region_code: str | None = None, search: str | None = None
+    *,
+    region_code: str | None = None,
+    search: str | None = None,
+    country_parent_code: str | None = None,
 ) -> Result[list[Country]]:
     """List GATS's countries with their codes and regions, the values partner_code takes.
 
@@ -2117,6 +2170,13 @@ async def list_countries_async(
             Seychelles, SZ and SR Switzerland, V5). A short text matches widely:
             ``"IC"`` keeps 44, every name with "ic" in it. Omit (``None``) for every
             country.
+        country_parent_code: Keep the countries whose ``countryParentCode`` is this GATS
+            code, a parent and its children, e.g. ``"AS"`` (Australia: AS, A2, CK, HM, KT,
+            NF), ``"Y1"`` (Leeward-Windward Islands, 10 codes), ``"SZ"`` (Switzerland: SZ,
+            SR, LS); a code that is no other code's parent keeps itself alone (``"CH"``), and
+            a child such as ``"A2"`` none. Every ``countryParentCode`` is a listed code, so a
+            code the packaged countries list lacks is refused, naming the closest (``"as"``
+            names ``"AS"``). Compared by equality; omit (``None``) for every parent.
     """
     _search(search)
     if region_code is not None:
@@ -2126,14 +2186,21 @@ async def list_countries_async(
             otherwise=f"{REGIONS_TASK} lists them.",
             reason=REGION_REASON,
         )
+    if country_parent_code is not None:
+        validate_country_code(country_parent_code, "country_parent_code", reason=PARENT_REASON)
     packaged = PackagedList.load(PACKAGE, "countries")
     selected = [
         c
         for c in packaged.parse(Country, source=SOURCE)
         if (region_code is None or c.region_code == region_code)
+        and (country_parent_code is None or c.country_parent_code == country_parent_code)
         and matches(search, c.country_code, c.country_name, c.iso3_code, c.genc_code)
     ]
-    request = {"region_code": region_code, "search": search}
+    request = {
+        "region_code": region_code,
+        "search": search,
+        "country_parent_code": country_parent_code,
+    }
     return Result(data=selected, meta=packaged.meta(SOURCE, request=request))
 
 

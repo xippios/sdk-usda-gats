@@ -49,6 +49,26 @@ and `GATSData_GetCensusReExports`; samples
 `tests/fixtures/get_census_re_exports/IC_2026_8.json` and
 `tests/fixtures/get_census_re_exports/IC_2026_7.json`, recorded 2026-10-26.
 
+### No Census figure says which unit or currency a record's figures carry
+
+GATS serves its Census records "as reported by US Census Bureau", and no field or page of
+this snapshot pairs a unit id with a quantity or names the currency of a value. The Census
+Bureau's international trade API answered the variable lists of its two datasets by HS code
+without a key, and their labels name no currency either: `ALL_VAL_MO` "15-digit Total
+Value", `QTY_1_MO` "15-digit Quantity 1", `UNIT_QY1` "3-character Export Unit of Quantity 1",
+`GEN_CIF_MO` "15-digit General Imports, CIF Value". Its data requests take a key: the HS10
+exports to China of August 2026, asked without one, answered HTTP 302 Found to
+`https://api.census.gov/data/missing_key.html`, and the datasets' examples pages say that
+every data query takes a key. No Census figure was set beside a GATS record, so the unit of
+each quantity and the currency of each value stay unknown
+(https://github.com/xippios/sdk-usda-gats/issues/26).
+
+Probe: 2026-12-04, api.census.gov, `/data/timeseries/intltrade/exports/hs/variables.json`,
+`/data/timeseries/intltrade/imports/hs/variables.json` and
+`/data/timeseries/intltrade/exports/hs?get=E_COMMODITY,CTY_NAME,DF,ALL_VAL_MO,QTY_1_MO,QTY_2_MO,UNIT_QY1,UNIT_QY2&CTY_CODE=5700&COMM_LVL=HS10&time=2026-08`,
+twice each, without a key, by `scripts/probe_census_figures.py`; no answer recorded, and
+the redirect neither followed nor kept.
+
 ### A customs-district record
 
 The three customs-district operations answer one record per US customs district and HS10
@@ -235,30 +255,46 @@ Probe: 2026-10-25 and 2026-10-26, `GATSData_GetCensusExports` and
 `tests/fixtures/get_census_exports/month_13.json`, recorded 2026-10-25, and
 `tests/fixtures/get_un_trade_exports/year_text.json`, recorded 2026-10-26.
 
-### A parent code answers for its children
+### A parent code answers under its own code
 
-Two parents answered August 2026 under their own codes: `"Y1"` (Leeward-Windward Islands,
-discontinued 198801) held every HS10 code of `"AC"` (Antigua and Barbuda), one of the nine
-codes under it, at no lower a value, as the sum of its children would, and `"AS"`
-(Australia, discontinued 198712) answered the 669 records of its child `"A2"` apart from the
-code, while `"NF"` (Norfolk Island), another child of `AS`, answered none.
+Two parents answered August 2026 under their own codes. `"Y1"` (Leeward-Windward Islands,
+discontinued 198801) answered every Census flow recorded: 597 exports, which hold every HS10
+code of `"AC"` (Antigua and Barbuda), one of the nine codes under it, at no lower a value,
+27 imports, 92 re-exports and 31 customs-district imports, whose records add up to its
+Census imports by HS10 code, as Iceland's do. `"AS"` (Australia, discontinued 198712)
+answered the 669 exports of its child `"A2"` apart from the code, while `"NF"` (Norfolk
+Island), `"CK"` (Cocos (Keeling) Islands) and `"KT"` (Christmas Island), three more of its
+children, answered none. So `AS`'s answer is `A2`'s alone and the sum of the children
+recorded alike, `"HM"` (Heard Island and McDonald Islands) not recorded, and no recording
+shows whether a parent's records are the sum of its children's.
 
 Probe: 2026-10-28, `GATSData_GetCensusExports`; samples
 `tests/fixtures/get_census_exports/Y1_2026_8.json`,
 `tests/fixtures/get_census_exports/AC_2026_8.json`,
 `tests/fixtures/get_census_exports/AS_2026_8.json`,
 `tests/fixtures/get_census_exports/A2_2026_8.json` and
-`tests/fixtures/get_census_exports/NF_2026_8.json`.
+`tests/fixtures/get_census_exports/NF_2026_8.json`. Probe: 2026-12-04,
+`GATSData_GetCensusImport`, `GATSData_GetCensusReExports`,
+`GATSData_GetCustomsDistrictsImports` and `GATSData_GetCensusExports`; samples
+`tests/fixtures/get_census_import/Y1_2026_8.json`,
+`tests/fixtures/get_census_re_exports/Y1_2026_8.json`,
+`tests/fixtures/get_customs_districts_imports/Y1_2026_8.json`,
+`tests/fixtures/get_census_exports/CK_2026_8.json` and
+`tests/fixtures/get_census_exports/KT_2026_8.json`.
 
-### The region codes `01` and `18` answer the empty list
+### The region codes answer the empty list
 
-`"01"` (Caribbean,nes) and `"18"` (ASEAN), codes of region `R99` that no record names as its
-parent, answered August 2026 with `[]`, which no answer tells from a listed partner without
-trade.
+`"01"` (Caribbean,nes), `"05"` (Latin American Integration Association), `"13"` (US
+Miscellaneous Pacific Islands), `"16"` (Southern African Customs Union) and `"18"` (ASEAN),
+codes of region `R99` that no record names as its parent, answered the exports of August
+2026 with `[]`, which no answer tells from a listed partner without trade.
 
 Probe: 2026-10-28, `GATSData_GetCensusExports`; samples
 `tests/fixtures/get_census_exports/01_2026_8.json` and
-`tests/fixtures/get_census_exports/18_2026_8.json`.
+`tests/fixtures/get_census_exports/18_2026_8.json`. Probe: 2026-12-04,
+`GATSData_GetCensusExports`; samples `tests/fixtures/get_census_exports/05_2026_8.json`,
+`tests/fixtures/get_census_exports/13_2026_8.json` and
+`tests/fixtures/get_census_exports/16_2026_8.json`.
 
 ### A discontinued code that is no parent answers the empty list
 

@@ -1,0 +1,69 @@
+{
+  "recorded_at": "2026-12-04T21:32:43.302278Z",
+  "request": {
+    "body": null,
+    "body_base64": false,
+    "content_type": null,
+    "method": "GET",
+    "url": "https://api.fas.usda.gov/api/gats/censusImports/partnerCode/Y1/year/2026/month/8"
+  },
+  "response": {
+    "body": "[{\"consumptionQuantity1\":26942.0,\"consumptionQuantity2\":0.0,\"consumptionValue\":294468.0,\"consumptionCIFValue\":342239.0,\"cifValue\":47771.0,\"date\":\"202608\",\"countryCode\":\"Y1\",\"hS10Code\":\"0302320000\",\"censusUOMId1\":47,\"censusUOMId2\":47,\"fasConvertedUOMId\":70,\"fasNonConvertedUOMId\":70,\"quantity1\":26942.0,\"quantity2\":0.0,\"value\":294468.0},{\"consumptionQuantity1\":22113.0,\"consumptionQuantity2\":0.0,\"consumptionValue\":109680.0,\"consumptionCIFValue\":109681.0,\"cifValue\":1.0,\"date\":\"202608\",\"countryCode\":\"Y1\",\"hS10Code\":\"0303890080\",\"censusUOMId1\":47,\"censusUOMId2\":47,\"fasConvertedUOMId\":70,\"fasNonConvertedUOMId\":70,\"quantity1\":22113.0,\"quantity2\":0.0,\"value\":109680.0},{\"consumptionQuantity1\":907.0,\"consumptionQuantity2\":0.0,\"consumptionValue\":10000.0,\"consumptionCIFValue\":11499.0,\"cifValue\":1499.0,\"date\":\"202608\",\"countryCode\":\"Y1\",\"hS10Code\":\"0304590091\",\"censusUOMId1\":47,\"censusUOMId2\":47,\"fasConvertedUOMId\":70,\"fasNonConvertedUOMId\":70,\"quantity1\":907.0,\"quantity2\":0.0,\"value\":10000.0},{\"consumptionQuantity1\":980.0,\"consumptionQuantity2\":0.0,\"consumptionValue\":15645.0,\"consumptionCIFValue\":17125.0,\"cifValue\":1480.0,\"date\":\"202608\",\"countryCode\":\"Y1\",\"hS10Code\":\"0307920130\",\"censusUOMId1\":47,\"censusUOMId2\":47,\"fasConvertedUOMId\":70,\"fasNonConvertedUOMId\":70,\"quantity1\":980.0,\"quantity2\":0.0,\"value\":15645.0},{\"consumptionQuantity1\":750.0,\"consumptionQuantity2\":0.0,\"consumptionValue\":6750.0,\"consumptionCIFValue\":7310.0,\"cifValue\":560.0,\"date\":\"202608\",\"countryCode\":\"Y1\",\"hS10Code\":\"0604901000\",\"censusUOMId1\":95,\"censusUOMId2\":95,\"fasConvertedUOMId\":0,\"fasNonConvertedUOMId\":0,\"quantity1\":750.0,\"quantity2\":0.0,\"value\":6750.0},{\"consumptionQuantity1\":4963.0,\"consumptionQuantity2\":0.0,\"consumptionValue\":8735.0,\"consumptionCIFValue\":20151.0,\"cifValue\":11416.0,\"date\":\"202608\",\"countryCode\":\"Y1\",\"hS10Code\":\"0804506055\",\"censusUOMId1\":47,\"censusUOMId2\":47,\"fasConvertedUOMId\":70,\"fasNonConvertedUOMId\":70,\"quantity1\":4963.0,\"quantity2\":0.0,\"value\":8735.0},{\"consumptionQuantity1\":39708.0,\"consumptionQuantity2\":0.0,\"consumptionValue\":224677.0,\"consumptionCIFValue\":284520.0,\"cifValue\":59843.0,\"date\":\"202608\",\"countryCode\":\"Y1\",\"hS10Code\":\"0810904680\",\"censusUOMId1\":47,\"censusUOMId2\":47,\"fasConvertedUOMId\":70,\"fasNonConvertedUOMId\":70,\"quantity1\":39708.0,\"quantity2\":0.0,\"value\":224677.0},{\"consumptionQuantity1\":108748.0,\"consumptionQuantity2\":0.0,\"consumptionValue\":365812.0,\"consumptionCIFValue\":443906.0,\"cifValue\":78094.0,\"date\":\"202608\",\"countryCode\":\"Y1\",\"hS10Code\":\"0811902500\",\"censusUOMId1\":47,\"censusUOMId2\":47,\"fasConvertedUOMId\":70,\"fasNonConvertedUOMId\":70,\"quantity1\":108748.0,\"quantity2\":0.0,\"value\":365812.0},{\"consumptionQuantity1\":11529.0,\"consumptionQuantity2\":0.0,\"consumptionValue\":73553.0,\"consumptionCIFValue\":74388.0,\"cifValue\":835.0,\"date\":\"202608\",\"countryCode\":\"Y1\",\"hS10Code\":\"0908120000\",\"censusUOMId1\":47,\"censusUOMId2\":47,\"fasConvertedUOMId\":70,\"fasNonConvertedUOMId\":47,\"quantity1\":11529.0,\"quantity2\":0.0,\"value\":73553.0},{\"consumptionQuantity1\":1580.0,\"consumptionQuantity2\":0.0,\"consumptionValue\":13066.0,\"consumptionCIFValue\":14506.0,\"cifValue\":1440.0,\"date\":\"202608\",\"countryCode\":\"Y1\",\"hS10Code\":\"0910996000\",\"censusUOMId1\":47,\"censusUOMId2\":47,\"fasConvertedUOMId\":70,\"fasNonConvertedUOMId\":47,\"quantity1\":1580.0,\"quantity2\":0.0,\"value\":13066.0},{\"consumptionQuantity1\":1076.0,\"consumptionQuantity2\":0.0,\"consumptionValue\":18560.0,\"consumptionCIFValue\":21786.0,\"cifValue\":3226.0,\"date\":\"202608\",\"countryCode\":\"Y1\",\"hS10Code\":\"1212210000\",\"censusUOMId1\":47,\"censusUOMId2\":47,\"fasConvertedUOMId\":70,\"fasNonConvertedUOMId\":70,\"quantity1\":1076.0,\"quantity2\":0.0,\"value\":18560.0},{\"consumptionQuantity1\":5321.0,\"consumptionQuantity2\":0.0,\"consumptionValue\":39538.0,\"consumptionCIFValue\":46974.0,\"cifValue\":7436.0,\"date\":\"202608\",\"countryCode\":\"Y1\",\"hS10Code\":\"1905901050\",\"censusUOMId1\":47,\"censusUOMId2\":47,\"fasConvertedUOMId\":70,\"fasNonConvertedUOMId\":70,\"quantity1\":5321.0,\"quantity2\":0.0,\"value\":39538.0},{\"consumptionQuantity1\":18054.0,\"consumptionQuantity2\":0.0,\"consumptionValue\":59184.0,\"consumptionCIFValue\":59519.0,\"cifValue\":335.0,\"date\":\"202608\",\"countryCode\":\"Y1\",\"hS10Code\":\"2103907800\",\"censusUOMId1\":47,\"censusUOMId2\":47,\"fasConvertedUOMId\":70,\"fasNonConvertedUOMId\":70,\"quantity1\":18054.0,\"quantity2\":0.0,\"value\":59184.0},{\"consumptionQuantity1\":20484.0,\"consumptionQuantity2\":0.0,\"consumptionValue\":58646.0,\"consumptionCIFValue\":60867.0,\"cifValue\":2221.0,\"date\":\"202608\",\"countryCode\":\"Y1\",\"hS10Code\":\"2103909091\",\"censusUOMId1\":47,\"censusUOMId2\":47,\"fasConvertedUOMId\":70,\"fasNonConvertedUOMId\":70,\"quantity1\":20484.0,\"quantity2\":0.0,\"value\":58646.0},{\"consumptionQuantity1\":101.0,\"consumptionQuantity2\":0.0,\"consumptionValue\":6646.0,\"consumptionCIFValue\":6646.0,\"cifValue\":0.0,\"date\":\"202608\",\"countryCode\":\"Y1\",\"hS10Code\":\"2106909994\",\"censusUOMId1\":47,\"censusUOMId2\":47,\"fasConvertedUOMId\":70,\"fasNonConvertedUOMId\":70,\"quantity1\":101.0,\"quantity2\":0.0,\"value\":6646.0},{\"consumptionQuantity1\":7258.0,\"consumptionQuantity2\":0.0,\"consumptionValue\":21280.0,\"consumptionCIFValue\":28280.0,\"cifValue\":7000.0,\"date\":\"202608\",\"countryCode\":\"Y1\",\"hS10Code\":\"2208402000\",\"censusUOMId1\":56,\"censusUOMId2\":56,\"fasConvertedUOMId\":56,\"fasNonConvertedUOMId\":56,\"quantity1\":7258.0,\"quantity2\":0.0,\"value\":21280.0},{\"consumptionQuantity1\":5980.0,\"consumptionQuantity2\":0.0,\"consumptionValue\":63949.0,\"consumptionCIFValue\":67450.0,\"cifValue\":3501.0,\"date\":\"202608\",\"countryCode\":\"Y1\",\"hS10Code\":\"2208404000\",\"censusUOMId1\":56,\"censusUOMId2\":56,\"fasConvertedUOMId\":56,\"fasNonConvertedUOMId\":56,\"quantity1\":5980.0,\"quantity2\":0.0,\"value\":63949.0},{\"consumptionQuantity1\":36.0,\"consumptionQuantity2\":0.0,\"consumptionValue\":25020.0,\"consumptionCIFValue\":25370.0,\"cifValue\":350.0,\"date\":\"202608\",\"countryCode\":\"Y1\",\"hS10Code\":\"3102100010\",\"censusUOMId1\":70,\"censusUOMId2\":70,\"fasConvertedUOMId\":70,\"fasNonConvertedUOMId\":91,\"quantity1\":36.0,\"quantity2\":0.0,\"value\":25020.0},{\"consumptionQuantity1\":697.0,\"consumptionQuantity2\":0.0,\"consumptionValue\":4582.0,\"consumptionCIFValue\":4917.0,\"cifValue\":335.0,\"date\":\"202608\",\"countryCode\":\"Y1\",\"hS10Code\":\"3302101000\",\"censusUOMId1\":47,\"censusUOMId2\":47,\"fasConvertedUOMId\":70,\"fasNonConvertedUOMId\":47,\"quantity1\":697.0,\"quantity2\":0.0,\"value\":4582.0},{\"consumptionQuantity1\":1.0,\"consumptionQuantity2\":0.0,\"consumptionValue\":1320.0,\"consumptionCIFValue\":1589.0,\"cifValue\":269.0,\"date\":\"202608\",\"countryCode\":\"Y1\",\"hS10Code\":\"4107125000\",\"censusUOMId1\":88,\"censusUOMId2\":88,\"fasConvertedUOMId\":88,\"fasNonConvertedUOMId\":88,\"quantity1\":1.0,\"quantity2\":0.0,\"value\":1320.0},{\"consumptionQuantity1\":1.0,\"consumptionQuantity2\":0.0,\"consumptionValue\":300.0,\"consumptionCIFValue\":300.0,\"cifValue\":0.0,\"date\":\"202608\",\"countryCode\":\"Y1\",\"hS10Code\":\"4202219000\",\"censusUOMId1\":78,\"censusUOMId2\":78,\"fasConvertedUOMId\":78,\"fasNonConvertedUOMId\":78,\"quantity1\":1.0,\"quantity2\":0.0,\"value\":300.0},{\"consumptionQuantity1\":1.0,\"consumptionQuantity2\":0.0,\"consumptionValue\":344.0,\"consumptionCIFValue\":362.0,\"cifValue\":18.0,\"date\":\"202608\",\"countryCode\":\"Y1\",\"hS10Code\":\"5109109000\",\"censusUOMId1\":47,\"censusUOMId2\":47,\"fasConvertedUOMId\":70,\"fasNonConvertedUOMId\":70,\"quantity1\":1.0,\"quantity2\":0.0,\"value\":344.0},{\"consumptionQuantity1\":1.0,\"consumptionQuantity2\":3.0,\"consumptionValue\":400.0,\"consumptionCIFValue\":400.0,\"cifValue\":0.0,\"date\":\"202608\",\"countryCode\":\"Y1\",\"hS10Code\":\"6104420010\",\"censusUOMId1\":37,\"censusUOMId2\":47,\"fasConvertedUOMId\":70,\"fasNonConvertedUOMId\":47,\"quantity1\":1.0,\"quantity2\":3.0,\"value\":400.0},{\"consumptionQuantity1\":48.0,\"consumptionQuantity2\":325.0,\"consumptionValue\":8216.0,\"consumptionCIFValue\":8317.0,\"cifValue\":101.0,\"date\":\"202608\",\"countryCode\":\"Y1\",\"hS10Code\":\"6104622028\",\"censusUOMId1\":37,\"censusUOMId2\":47,\"fasConvertedUOMId\":70,\"fasNonConvertedUOMId\":47,\"quantity1\":48.0,\"quantity2\":325.0,\"value\":8216.0},{\"consumptionQuantity1\":3.0,\"consumptionQuantity2\":8.0,\"consumptionValue\":279.0,\"consumptionCIFValue\":282.0,\"cifValue\":3.0,\"date\":\"202608\",\"countryCode\":\"Y1\",\"hS10Code\":\"6108320010\",\"censusUOMId1\":37,\"censusUOMId2\":47,\"fasConvertedUOMId\":70,\"fasNonConvertedUOMId\":47,\"quantity1\":3.0,\"quantity2\":8.0,\"value\":279.0},{\"consumptionQuantity1\":16.0,\"consumptionQuantity2\":87.0,\"consumptionValue\":922.0,\"consumptionCIFValue\":938.0,\"cifValue\":16.0,\"date\":\"202608\",\"countryCode\":\"Y1\",\"hS10Code\":\"6108920005\",\"censusUOMId1\":37,\"censusUOMId2\":47,\"fasConvertedUOMId\":70,\"fasNonConvertedUOMId\":47,\"quantity1\":16.0,\"quantity2\":87.0,\"value\":922.0},{\"consumptionQuantity1\":13.0,\"consumptionQuantity2\":0.0,\"consumptionValue\":2140.0,\"consumptionCIFValue\":2142.0,\"cifValue\":2.0,\"date\":\"202608\",\"countryCode\":\"Y1\",\"hS10Code\":\"9701990000\",\"censusUOMId1\":78,\"censusUOMId2\":78,\"fasConvertedUOMId\":78,\"fasNonConvertedUOMId\":78,\"quantity1\":13.0,\"quantity2\":0.0,\"value\":2140.0}]",
+    "body_base64": false,
+    "headers": [
+      [
+        "date",
+        "Fri, 04 Dec 2026 21:32:43 GMT"
+      ],
+      [
+        "content-type",
+        "application/json; charset=utf-8"
+      ],
+      [
+        "access-control-allow-headers",
+        "X-Api-Key"
+      ],
+      [
+        "access-control-allow-origin",
+        "*"
+      ],
+      [
+        "age",
+        "1"
+      ],
+      [
+        "strict-transport-security",
+        "max-age=31536000; includeSubDomains; preload"
+      ],
+      [
+        "vary",
+        "Accept-Encoding"
+      ],
+      [
+        "via",
+        "https/1.1 api-umbrella (ApacheTrafficServer [cMsSf ])"
+      ],
+      [
+        "x-cache",
+        "MISS"
+      ],
+      [
+        "x-content-type-options",
+        "nosniff"
+      ],
+      [
+        "x-ratelimit-limit",
+        "1000"
+      ],
+      [
+        "x-ratelimit-remaining",
+        "999"
+      ],
+      [
+        "x-frame-options",
+        "DENY"
+      ]
+    ],
+    "status": 200
+  }
+}

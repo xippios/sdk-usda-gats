@@ -293,13 +293,16 @@ def validate_partner_code(partner_code: str) -> str:
     check runs before any upstream call. Every listed code passes here, the 26 with a
     ``discontinuedOn`` month included; the tasks answer a month after it of the 7 that are
     no other code's parent with the empty list (``leaf_last_month``). A parent code, one
-    another record names as its ``countryParentCode`` (``list_countries`` shows it), is
-    taken for the aggregate of its children: as recorded for 2026-08, ``Y1``
-    (Leeward-Windward Islands) answers every HS10 code of ``AC`` (Antigua and Barbuda), one
-    of its nine islands, at no lower a value (``Y1_2026_8.json``, ``AC_2026_8.json``). The
-    two-digit codes of region ``R99``, ``01`` (Caribbean,nes) to ``18`` (ASEAN), are
-    nobody's parent and pass as well; ``01`` and ``18`` answered 2026-08 with ``[]`` as
-    recorded, and an empty answer means no data, as for any listed partner without trade.
+    another record names as its ``countryParentCode`` (``list_countries`` shows it),
+    answers under its own code, as recorded for 2026-08: ``Y1`` (Leeward-Windward Islands)
+    answers the exports, holding every HS10 code of ``AC`` (Antigua and Barbuda), one of its
+    nine islands, at no lower a value, and the imports, the re-exports and the
+    customs-district imports (``Y1_2026_8.json`` of each flow, ``AC_2026_8.json``); no
+    recording shows whether its records are the sum of its children's. The two-digit codes
+    of region ``R99``, ``01`` (Caribbean,nes) to ``18`` (ASEAN), are nobody's parent and
+    pass as well; ``01``, ``05``, ``13``, ``16`` and ``18`` answered the exports of 2026-08
+    with ``[]`` as recorded, and an empty answer means no data, as for any listed partner
+    without trade.
     ``validate_country_code`` with ``"partner_code"`` and ``errors.PARTNER_REASON``.
 
     Args:
@@ -393,12 +396,16 @@ def leaf_last_month(partner_code: str) -> str | None:
     as six digits (``"198712"``). 19 of them are parents, codes another record names as its
     ``countryParentCode`` (``SZ``, Switzerland, the parent of ``SR`` Switzerland and ``LS``
     Liechtenstein). Two were recorded for 2026-08: ``Y1`` (Leeward-Windward Islands,
-    discontinued 198801) answers every HS10 code of ``AC`` (Antigua and Barbuda), one of its
-    nine islands, at no lower a value, as the sum of its children would; ``AS`` (Australia,
-    discontinued 198712) answers the 669 records of ``A2`` (Australia), its child of the
-    same name, apart from the code, while ``NF`` (Norfolk Island), another child, answers
-    ``[]``. On that evidence the package accepts every parent for every month, by decision:
-    the other parents were not recorded, and a parent has no last month here. The remaining
+    discontinued 198801) answers the exports, the imports, the re-exports and the
+    customs-district imports under its own code, its exports holding every HS10 code of
+    ``AC`` (Antigua and Barbuda), one of its nine islands, at no lower a value; ``AS``
+    (Australia, discontinued 198712) answers the 669 exports of ``A2`` (Australia), its
+    child of the same name, apart from the code, while ``NF`` (Norfolk Island), ``CK``
+    (Cocos (Keeling) Islands) and ``KT`` (Christmas Island), three more children, answer
+    ``[]``, so that ``A2`` alone and the sum of the children recorded answer alike, ``HM``
+    (Heard Island and McDonald Islands) not recorded. On that evidence the package accepts
+    every parent for every month, by decision: the other parents were not recorded, and a
+    parent has no last month here. The remaining
     7 of the 26 are leaves, nobody's parent: ``D1`` and ``DA`` (Denmark), ``GC`` and ``GE``
     (the two former Germanys), ``RB`` (Serbia and Kosovo), ``YE`` and ``YS`` (the two former
     Yemens). The package reads a leaf's ``discontinuedOn`` as its last month: a month after

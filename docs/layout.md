@@ -30,6 +30,17 @@ src/xippios/usda/gats/
                    hand
   reference/       countries, regions, HS6Commodities, unitsOfMeasure and customsDistricts as
                    packaged
+scripts/
+  probe_census_figures.py  one run of 5 requests without a key to the Census Bureau's
+                   international trade API, each sent once: the variable lists of its exports
+                   and imports by HS code, then the HS10 exports to China and to Iceland and
+                   the imports from China of August 2026; it keeps every answer but a
+                   redirect's, stops at a refusal, records no fixture and sets the figures
+                   beside GATS's recorded records of the same month
+  record_partner_codes.py  one run of 8 requests with the key, each recorded once by core's
+                   record through the package's client: Y1 through the imports, the re-exports
+                   and the customs-district imports, CK, KT, 05, 13 and 16 through the exports
+                   of August 2026; it records an empty answer and stops at a refusal
 tests/
   test_api.py      replay tests for the endpoint wrappers
   test_client.py   the client's wiring, the gateway's policy on a 429 through the client, and
@@ -40,6 +51,12 @@ tests/
   test_refresh_reference.py  the reference script's one Lists and its render-only run
   test_refresh_upstream.py   the snapshot script's own hooks on the kit of the FAS portal,
                    offline
+  test_probe_census_figures.py  probe_census_figures.py's requests, its limit, its stops, its
+                   reading and its comparison, on invented answers, offline
+  test_record_partner_codes.py  record_partner_codes.py's recordings, its limit, its stops and
+                   the files it writes, answered from memory, offline
+  test_texts.py    the texts that name each quantity's unit field and the currency of a value,
+                   the dated report and the notes of the probes
 docs/
   upstream/        also openapi/, the GATS parts of the portal's document and the backend's
                    document, and OBSERVED.md, the notes by hand on what GATS does but never

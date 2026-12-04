@@ -48,6 +48,8 @@ tests/
                    the cache's paths and lifetimes
   test_lists.py    the list tasks answer the packaged lists without a call, and the HS10 list
                    live, from the cache
+  test_live_count.py  the tests of test_live.py run offline in file order with every request
+                   answered HTTP 503: four attempts each, the total its docstring states
   test_params.py   the packaged lists, the enum and the argument checks
   test_refresh_reference.py  the reference script's one Lists and its render-only run
   test_refresh_upstream.py   the snapshot script's own hooks on the kit of the FAS portal,

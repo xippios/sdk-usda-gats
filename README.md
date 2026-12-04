@@ -82,11 +82,15 @@ product or a prefix such as a chapter, applied after the one data request.
 `get_census_imports` takes the same arguments and adds five consumption and CIF fields per
 record; `get_census_reexports` answers the exports' record for US re-exports.
 
-A parent answers for its children under its own code, as the two recorded ones did, so
-the package accepts every parent for every month (`docs/upstream/OBSERVED.md`, "A parent
-code answers for its children"); `"01"` and `"18"` answered an empty list, which means no
-data, as for any listed partner without trade, and the package assumes no member list for
-the region codes ("The region codes `01` and `18` answer the empty list").
+A parent answers under its own code, as recorded for August 2026: `"Y1"`
+(Leeward-Windward Islands) through the exports, the imports, the re-exports and the
+customs-district imports, and `"AS"` (Australia) with the exports of its child `"A2"`, while
+its children `"CK"`, `"KT"` and `"NF"` answered none. No recording shows whether a parent's
+records are the sum of its children's. The package accepts every parent for every month
+(`docs/upstream/OBSERVED.md`, "A parent code answers under its own code"). The region codes
+`"01"`, `"05"`, `"13"`, `"16"` and `"18"` answered the exports with an empty list, which
+means no data, as for any listed partner without trade, and the package assumes no member
+list for the region codes ("The region codes answer the empty list").
 
 The customs-district forms answer the same partner-month by US customs district, one
 record per district and HS10 code, and take `customs_district_id` too, checked against

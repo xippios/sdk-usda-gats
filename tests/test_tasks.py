@@ -3170,6 +3170,31 @@ def test_un_release_dates_filter_by_reporter_and_year(replay_fixture: ReplayFixt
     assert tasks.get_un_release_dates(ProductType.X, reporter_code="CD").data == []
 
 
+def test_the_un_release_lists_keep_their_vintage_empty_and_take_no_since(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """The UN Trade feed is frozen, and a frozen feed's list of release dates is no single
+    release, so ``get_un_release_dates`` keeps ``meta.vintage`` and ``meta.published_at``
+    empty, whole, filtered and empty alike, and takes no ``since``, the name of a vintage
+    taken back, where the Census list carries its newest release (conventions §4; sdk-core
+    ADR-0041, decision 10; ADR-0061, decision 4). The behavior stood before the Census list
+    took ``since``, so the test passes at its own commit."""
+    replay_fixture(UN_EXPORT_RELEASES, "all")
+    replay_fixture(UN_IMPORT_RELEASES, "all")
+    for result in (
+        tasks.get_un_release_dates(ProductType.X),
+        tasks.get_un_release_dates(ProductType.M),
+        tasks.get_un_release_dates(ProductType.X, reporter_code="IC"),
+        tasks.get_un_release_dates(ProductType.M, statistical_year=2019),
+        tasks.get_un_release_dates(ProductType.X, reporter_code="CD"),
+    ):
+        _no_vintage(result.meta)
+    assert "since" not in inspect.signature(tasks.get_un_release_dates_async).parameters
+    with pytest.raises(TypeError, match="since"):
+        tasks.get_un_release_dates(ProductType.X, since="2021-01-18T00:00:00")  # type: ignore[call-arg]
+    assert respx_mock.calls.call_count == 2, "the two lists, once each"
+
+
 @pytest.mark.anyio
 @pytest.mark.parametrize(
     ("tool", "endpoint", "fixture", "case", "release_list", "count", "narrow", "narrowed"),

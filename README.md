@@ -19,7 +19,10 @@ package ships and refreshes before each release. GATS documents path parameters 
 for the UN Trade operations, and the tasks take every one. The documentation lists XML
 beside JSON among the forms that each operation produces; the package asks for JSON, so XML
 is the one documented choice that a caller cannot make
-(https://github.com/xippios/sdk-usda-gats/issues/64). What the package adds is one partner's
+(https://github.com/xippios/sdk-usda-gats/issues/64). It is not offered, since it carries the
+records of the JSON answer, which the package reads already: the maintainer's decision of
+2026-12-04 (https://github.com/xippios/sdk-usda-gats/issues/64#issuecomment-7407571017). What
+the package adds is one partner's
 series over months and filters that select records of an answer, of a release list and of
 the packaged lists. It ranks no partner, sums no record and picks no month for the caller:
 a caller reads every record as GATS sends it. What the package observed of GATS that the
@@ -311,9 +314,10 @@ units, from the packaged lists, and those it was asked for too, so an answer wit
 names them. `--http` serves streamable HTTP instead of stdio.
 
 `--series-months MONTHS` sets the most months one series tool call spans, a whole number
-from 1 to 60. The server starts with 24: two years, 24 requests, about 24 seconds at the
-client's pace of one request per second. The Python API and the HTTP router allow 60, five
-years and about a minute (`tasks.SERIES`, core's `Ceiling`). A longer range is refused
+from 1 to 60. The server starts with 24: two years, up to 25 requests, one per month and
+the release list unless the client keeps it, about 25 seconds at the client's pace of one
+request per second. The Python API and the HTTP router allow 60, five years, up to 61
+requests and about a minute (`tasks.SERIES`, core's `Ceiling`). A longer range is refused
 before any request, with a message that names the ceiling in force and, below 60,
 `--series-months`, and says that nothing was sent; a value outside 1 to 60 stops the
 server at start with exit status 2.

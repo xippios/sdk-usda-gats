@@ -2180,7 +2180,7 @@ async def test_the_series_tools_name_the_filter_and_a_shorter_range_when_cut(
 ) -> None:
     """China in August 2026 alone over MCP: cut at the default cap with a note that says
     the rows run oldest first and names ``hs10_code`` and fewer months (sdk-core ADR-0038), at 200
-    exports rows and at 185 imports rows, where the 64 KB cap cuts the wider rows first,
+    exports rows and at 177 imports rows, where the 64 KB cap cuts the wider rows first,
     as the month tools are cut; the chapter filter comes back whole."""
     replay_fixture(release_list, "all")
     data = replay_fixture(fixture, "CH_2026_8")

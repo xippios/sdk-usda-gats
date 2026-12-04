@@ -37,15 +37,18 @@ newest month the cache holds; the 3 customs-district months, the call with
 Trade release lists and the 3 reporter-years, kept for a day, which answer
 ``get_un_release_dates`` and the call with ``partner_country_code`` too; the 3 requests of
 the wrappers; and the 5 packaged lists. Where every read is answered within core's four
-attempts of a read, at most 101 are sent, since the 404 of month 13 is never retried, and
+attempts of a read, at most 104 are sent, four for each request, since core retries a 5xx, a
+429 or a transport failure of month 13 as of any read and its 404 only ends the attempts, and
 where more than the cache's 300 s pass between a month's first read and its next, the newest
 month of each series and the customs-district month of the filter's call are sent again: 30
-requests, at most 117. The cache keeps an answer of HTTP 200 alone, so a read that fails for
+requests, at most 120. The cache keeps an answer of HTTP 200 alone, so a read that fails for
 good is sent again by each later test that reads it, while a test stops at its first failed
 read: where every request fails, each of the 27 tests, the 5 comparisons of the packaged
 lists among them, sends four attempts, 108 in all, as ``tests/test_live_count.py`` holds
-offline. Whatever the answers and however long the run, no test sends more than four
-attempts for each path it reads, 47 paths over the 27 tests, so no run sends more than 188.
+offline. An answer over the cache's 16 MiB is not stored, so a test that reads its path
+twice sends it twice; where every answer stays within it, whatever the answers' statuses and
+however long the run, no test sends more than four attempts for each path it reads, 47 paths
+over the 27 tests, so no run sends more than 188.
 
 The five other list tasks, ``list_regions``, ``list_countries``, ``list_hs6_commodities``,
 ``list_units_of_measure`` and ``list_customs_districts``, answer from the packaged lists and

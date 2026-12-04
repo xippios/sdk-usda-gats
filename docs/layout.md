@@ -57,7 +57,8 @@ tests/
   test_record_partner_codes.py  record_partner_codes.py's recordings, its limit, its stops and
                    the files it writes, answered from memory, offline
   test_texts.py    the texts that name each quantity's unit field and the currency of a value,
-                   the dated report and the notes of the probes
+                   the dated report, the notes of the probes, and no text that takes a parent
+                   for the sum of its children
 docs/
   upstream/        also openapi/, the GATS parts of the portal's document and the backend's
                    document, and OBSERVED.md, the notes by hand on what GATS does but never

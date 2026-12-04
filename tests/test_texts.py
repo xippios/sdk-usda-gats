@@ -5,8 +5,8 @@ each quantity and the currency of ``value``, or say "unknown" in that word
 (https://github.com/xippios/sdk-usda-gats/issues/26); a dated report under ``docs/reports/``
 sets the Census Bureau's figures beside the recorded records, and ``docs/upstream/OBSERVED.md``
 notes each finding with its probe, the recordings of the parent and region codes among them
-(https://github.com/xippios/sdk-usda-gats/issues/25). Until the comparison and the recordings
-stand, each test is marked to fail, strictly, so that the text that settles it lifts the mark.
+(https://github.com/xippios/sdk-usda-gats/issues/25). Until the comparison stands, each test
+of it is marked to fail, strictly, so that the text that settles it lifts the mark.
 """
 
 import importlib.util
@@ -33,16 +33,12 @@ ROOT = Path(__file__).resolve().parents[1]
 README = ROOT / "README.md"
 REPORTS = ROOT / "docs" / "reports"
 OBSERVED = ROOT / "docs" / "upstream" / "OBSERVED.md"
+SOURCES = ROOT / "src" / "xippios" / "usda" / "gats"
 
 WAITS_FOR_THE_COMPARISON = pytest.mark.xfail(
     strict=True,
     reason="waits for the comparison with the Census Bureau's figures "
     "(https://github.com/xippios/sdk-usda-gats/issues/26)",
-)
-WAITS_FOR_THE_RECORDINGS = pytest.mark.xfail(
-    strict=True,
-    reason="waits for the recordings of the parent and region codes "
-    "(https://github.com/xippios/sdk-usda-gats/issues/25)",
 )
 
 DATA_TASKS = [
@@ -92,6 +88,9 @@ RECORDINGS = [
     "get_census_exports/16_2026_8.json",
 ]
 """The recordings of the parent and region codes, under ``tests/fixtures/``."""
+
+AGGREGATES = ("aggregate of its children", "answers for its children", "answer for its children")
+"""How a text took a parent for the sum of its children, which no recording shows."""
 
 
 def probe() -> ModuleType:
@@ -176,7 +175,8 @@ def test_the_readme_names_the_unit_of_each_quantity_and_the_currency() -> None:
 @WAITS_FOR_THE_COMPARISON
 def test_a_dated_report_sets_the_census_figures_beside_the_records() -> None:
     """A report under ``docs/reports/``, named and headed by its day, holds each request the
-    probe sent and names each recording compared."""
+    probe sent, names each recording compared and sets the unit ids beside Census's units,
+    as the probe's comparison writes them."""
     script = probe()
     reports = [path for path in REPORTS.glob("*.md") if path.name != "README.md"]
     named = [path for path in reports if re.match(r"\d{4}-\d{2}-\d{2}-[a-z0-9-]+\.md$", path.name)]
@@ -189,6 +189,7 @@ def test_a_dated_report_sets_the_census_figures_beside_the_records() -> None:
             for request in script.REQUESTS
         )
         and all(beside.fixture in text for beside in script.BESIDE)
+        and "censusUOMId1 beside UNIT_QY1" in text
     ]
     assert len(found) == 1
     (text,) = found
@@ -196,10 +197,25 @@ def test_a_dated_report_sets_the_census_figures_beside_the_records() -> None:
     assert "\n## Basis\n" in text
 
 
-@WAITS_FOR_THE_RECORDINGS
 def test_the_observed_notes_name_each_probe() -> None:
     """``docs/upstream/OBSERVED.md`` names the Census Bureau's API as a probe and each new
     recording as a sample."""
     text = OBSERVED.read_text(encoding="utf-8")
     assert "api.census.gov" in text
     assert [name for name in RECORDINGS if f"tests/fixtures/{name}" not in text] == []
+
+
+def test_no_text_takes_a_parent_for_the_sum_of_its_children() -> None:
+    """No recording shows a parent answering the sum of its children, so no docstring, the
+    README nor a note says so; each flow's answer is stated as recorded
+    (https://github.com/xippios/sdk-usda-gats/issues/25)."""
+    texts = {path: path.read_text(encoding="utf-8") for path in SOURCES.glob("*.py")}
+    texts[README] = README.read_text(encoding="utf-8")
+    texts[OBSERVED] = OBSERVED.read_text(encoding="utf-8")
+    said = {
+        f"{path.relative_to(ROOT)}: {phrase}"
+        for path, text in texts.items()
+        for phrase in AGGREGATES
+        if phrase in " ".join(text.split())
+    }
+    assert said == set()

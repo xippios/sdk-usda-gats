@@ -797,22 +797,11 @@ async def test_a_parent_code_over_mcp_end_to_end(replay_fixture: ReplayFixture) 
     assert sent_urls(data) == [_exports_url("Y1")]
 
 
-WAITS_FOR_ITS_RECORDING = pytest.mark.xfail(
-    raises=FileNotFoundError,
-    strict=True,
-    reason="its recording of 2026-08 waits for its run "
-    "(https://github.com/xippios/sdk-usda-gats/issues/25)",
-)
-"""A replay of a recording not made yet: it fails on the missing file alone, and once the
-file stands it passes, which the strict mark turns into a failure until the mark goes."""
-
-
-@WAITS_FOR_ITS_RECORDING
 @pytest.mark.parametrize(
-    ("task", "releases", "wrapper", "path", "own_release"),
+    ("task", "releases", "wrapper", "path", "own_release", "count"),
     [
-        (tasks.get_census_imports, IMPORT_RELEASES, IMPORTS, "censusImports", True),
-        (tasks.get_census_reexports, EXPORT_RELEASES, RE_EXPORTS, "censusReExports", False),
+        (tasks.get_census_imports, IMPORT_RELEASES, IMPORTS, "censusImports", True, 27),
+        (tasks.get_census_reexports, EXPORT_RELEASES, RE_EXPORTS, "censusReExports", False, 92),
     ],
     ids=["imports", "re_exports"],
 )
@@ -823,13 +812,16 @@ def test_a_parent_answers_the_other_census_flows_as_recorded(
     wrapper: str,
     path: str,
     own_release: bool,
+    count: int,
 ) -> None:
     """``Y1`` (Leeward-Windward Islands, a parent discontinued 198801) through the imports and
-    the re-exports of 2026-08: the task answers every recorded record, each under ``Y1``,
-    with the month's release where its flow's list states its own."""
+    the re-exports of 2026-08: the task answers every recorded record, 27 imports and 92
+    re-exports, each under ``Y1``, with the month's release where its flow's list states its
+    own."""
     replay_fixture(releases, "all")
     data = replay_fixture(wrapper, "Y1_2026_8")
     result = task("Y1", 2026, 8)
+    assert len(result.data) == count
     assert [r.hs10_code for r in result.data] == [
         r["hS10Code"] for r in _recorded(wrapper, "Y1_2026_8")
     ]
@@ -844,13 +836,13 @@ def test_a_parent_answers_the_other_census_flows_as_recorded(
     assert sent_urls(data) == [url]
 
 
-@WAITS_FOR_ITS_RECORDING
 def test_a_parent_answers_the_district_imports_as_recorded(replay_fixture: ReplayFixture) -> None:
-    """``Y1`` through the customs-district imports of 2026-08: every recorded record, one per
-    district and HS10 code, each under ``Y1``."""
+    """``Y1`` through the customs-district imports of 2026-08: every recorded record, 31, one
+    per district and HS10 code, each under ``Y1``."""
     replay_fixture(IMPORT_RELEASES, "all")
     data = replay_fixture(DISTRICT_IMPORTS, "Y1_2026_8")
     result = tasks.get_customs_district_imports("Y1", 2026, 8)
+    assert len(result.data) == 31
     assert [(r.customs_district_id, r.hs10_code) for r in result.data] == [
         (r["customsDistrictId"], r["hS10Code"]) for r in _recorded(DISTRICT_IMPORTS, "Y1_2026_8")
     ]
@@ -860,7 +852,6 @@ def test_a_parent_answers_the_district_imports_as_recorded(replay_fixture: Repla
     assert sent_urls(data) == [url]
 
 
-@WAITS_FOR_ITS_RECORDING
 def test_a_parents_district_imports_add_up_to_its_census_imports() -> None:
     """Where both recordings of ``Y1`` are whole, each HS10 code's district records add up to
     its record in the Census imports: the value, both quantities and the five import fields,
@@ -893,7 +884,6 @@ def test_a_parents_district_imports_add_up_to_its_census_imports() -> None:
         )
 
 
-@WAITS_FOR_ITS_RECORDING
 @pytest.mark.parametrize(
     "code",
     ["CK", "KT", "05", "13", "16"],
@@ -904,12 +894,13 @@ def test_a_child_of_australia_or_a_numbered_code_answers_the_exports_as_recorded
 ) -> None:
     """``CK`` (Cocos (Keeling) Islands) and ``KT`` (Christmas Island), children of ``AS``,
     and ``05``, ``13`` and ``16``, codes of region ``R99``, through the exports of 2026-08:
-    the task answers the records as recorded, each under the code asked for, an empty answer
-    an empty list, and nothing is refused."""
+    each answered ``[]`` as recorded, and the task answers the empty list, refusing nothing."""
     case = f"{code}_2026_8"
     replay_fixture(EXPORT_RELEASES, "all")
     data = replay_fixture(EXPORTS, case)
     result = tasks.get_census_exports(code, 2026, 8)
+    assert _recorded(EXPORTS, case) == []
+    assert result.data == []
     assert [r.hs10_code for r in result.data] == [r["hS10Code"] for r in _recorded(EXPORTS, case)]
     assert {r.country_code for r in result.data} <= {code}
     assert result.meta.request == {"partner_code": code, "year": 2026, "month": 8}

@@ -31,6 +31,7 @@ from xippios.usda.gats.models import (
 
 ROOT = Path(__file__).resolve().parents[1]
 README = ROOT / "README.md"
+FIXTURES = ROOT / "tests" / "fixtures"
 REPORTS = ROOT / "docs" / "reports"
 OBSERVED = ROOT / "docs" / "upstream" / "OBSERVED.md"
 SOURCES = ROOT / "src" / "xippios" / "usda" / "gats"
@@ -91,6 +92,9 @@ RECORDINGS = [
 
 AGGREGATES = ("aggregate of its children", "answers for its children", "answer for its children")
 """How a text took a parent for the sum of its children, which no recording shows."""
+
+ALIKE = re.compile(r"sum of (?:the|its) children(?:'s)?(?! recorded)[^.;]*\balike\b")
+"""A text that has a parent's answer match the sum of all its children, not of those recorded."""
 
 
 def probe() -> ModuleType:
@@ -217,5 +221,25 @@ def test_no_text_takes_a_parent_for_the_sum_of_its_children() -> None:
         for path, text in texts.items()
         for phrase in AGGREGATES
         if phrase in " ".join(text.split())
+    }
+    assert said == set()
+
+
+def test_no_text_sets_a_sum_over_a_child_not_recorded_beside_an_answer() -> None:
+    """``AS`` (Australia) has five children, and ``HM`` (Heard Island and McDonald Islands)
+    answered nothing on record, so a text that sets ``AS``'s answer beside a sum names the sum
+    of the children recorded (https://github.com/xippios/sdk-usda-gats/issues/25)."""
+    children = [c.country_code for c in tasks.list_countries(country_parent_code="AS").data]
+    unrecorded = [
+        code
+        for code in children
+        if code != "AS" and not (FIXTURES / "get_census_exports" / f"{code}_2026_8.json").exists()
+    ]
+    assert unrecorded == ["HM"]
+    paths = [*SOURCES.glob("*.py"), README, OBSERVED, *REPORTS.glob("*.md")]
+    said = {
+        f"{path.relative_to(ROOT)}: {match}"
+        for path in paths
+        for match in ALIKE.findall(" ".join(path.read_text(encoding="utf-8").split()))
     }
     assert said == set()

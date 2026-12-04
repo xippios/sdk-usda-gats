@@ -2,27 +2,44 @@
 
 Each task that sends a request has a live smoke test, fifteen of the twenty tasks: the six
 Census data tasks, the three series, ``get_census_release_dates``, the three UN Trade data
-tasks, ``get_un_release_dates`` and ``list_commodities``. Each data task spends one call for
-its month or year, and its release list once per flow and program: the tests share the
-client's cache, so ``get_census_exports`` fetches the Census exports list and
-``get_census_imports`` the imports list, and ``get_census_release_dates``, the re-export
-tasks, the customs-district tasks and the three series answer their check from the cache;
-``get_un_exports`` and ``get_un_imports`` fetch the two UN Trade lists, and
-``get_un_reexports`` and ``get_un_release_dates`` answer from them. The export series asks
-for Iceland from June to August 2026, three data calls, the import and re-export series from
-July to August, two data calls each. The Census data tasks ask for Iceland (``"IC"``), a
-listed partner with modest trade, so the nightly run stays light, in August 2026, released on
-2026-10-06; ``vintage`` of the exports and imports tasks and their series is that month's
-release time as upstream writes it, a date and a time without a zone, and the re-export and
-customs-district tasks leave it empty, since the list they read is another flow's, as
-``get_un_reexports`` does; ``get_census_release_dates`` carries its list's newest release as
-``vintage``, and ``get_un_release_dates`` none, its feed being frozen. The UN Trade tasks ask
-for the reporter-years the fixtures hold, all of statistical year 2019: Iceland's exports of
-chapter 03, Sao Tome and Principe's imports, Macau's re-exports, and Iceland's years in the
-exports release list. The UN Trade feed is
-frozen, its newest release dated 2021-01-18 as recorded on 2026-10-26, so these tests assert
-what the answers show, codes from the packaged lists included, and never newer data.
-``list_commodities`` fetches the HS10 list live, one call of about 7.6 MB.
+tasks, ``get_un_release_dates`` and ``list_commodities``. The Census data tasks ask for
+Iceland (``"IC"``), a listed partner with modest trade, so the nightly run stays light, in
+the newest month of their flow's release list, which ``get_census_release_dates`` reads, so
+that a month just released is asked for the night after: the exports, re-exports and their
+district and series forms take the exports list's newest month, the imports forms the
+imports list's. The export series asks for the three months up to it, the import and
+re-export series for the two. ``vintage`` of the exports and imports tasks and their series
+is a month's release time as upstream writes it, a date and a time without a zone, and the
+re-export and customs-district tasks leave it empty, since the list they read is another
+flow's, as ``get_un_reexports`` does; ``get_census_release_dates`` carries its list's newest
+release as ``vintage``, and ``get_un_release_dates`` none, its feed being frozen. Both
+release-date tasks are called with ``"X"`` and with ``"M"``. The UN Trade tasks ask for the
+reporter-years the fixtures hold, all of statistical year 2019: Iceland's exports of chapter
+03, Sao Tome and Principe's imports, Macau's re-exports, and Iceland's and Sao Tome and
+Principe's years in the two release lists. The UN Trade feed is frozen, its newest release
+dated 2021-01-18 as recorded on 2026-10-26, so these tests assert what the answers show,
+codes from the packaged lists included, and never newer data. ``list_commodities`` fetches
+the HS10 list live, one call of about 7.6 MB. One call each passes ``customs_district_id``,
+the UN Trade ``partner_country_code`` and the ``product_type`` of ``list_commodities``, each
+on an answer the client's cache holds.
+
+Three tests send through the ``api/`` wrappers, which check nothing, the requests that the
+argument checks rest on, as ``docs/upstream/OBSERVED.md`` notes them: the unknown partner
+``ZZ`` of the Census exports, which GATS answers with ``[]`` as it answers a listed partner
+without trade, month 13 of the Census exports, an empty HTTP 404, and the unknown reporter
+``ZZ`` of the UN Trade exports, ``[]``. The tasks refuse all three before any request.
+
+The run sends 26 requests where the client's cache answers the repeated reads, the tests
+sharing it: the 2 Census release lists, kept for an hour; 7 Census months, the exports,
+imports and re-exports of the newest month and the four earlier months of the series, whose
+newest month the cache holds; the 3 customs-district months, the call with
+``customs_district_id`` answered from the cache; the HS10 list, kept for a day; the 2 UN
+Trade release lists and the 3 reporter-years, kept for a day, which answer
+``get_un_release_dates`` and the call with ``partner_country_code`` too; the 3 requests of
+the wrappers; and the 5 packaged lists. With core's four attempts of a read, at most 101 are
+sent, since the 404 of month 13 is never retried. Where more than the cache's 300 s pass
+between a month's first read and its next, the newest month of each series and the
+customs-district month of the filter's call are sent again: 30 requests, at most 117.
 
 The five other list tasks, ``list_regions``, ``list_countries``, ``list_hs6_commodities``,
 ``list_units_of_measure`` and ``list_customs_districts``, answer from the packaged lists and
@@ -32,9 +49,7 @@ its wrapper, one keyed call each, and fails on a code gone, new or changed, nami
 and never a record (sdk-core ADR-0055), the signal to run ``/refresh-reference-data``. The
 tests record what they answered as test properties (``--junitxml`` shows them), never a key.
 Core's testing plugin prints the run's requests as ``requests sent by the live run: <n>``,
-the count in the log of ``live.yml`` that ``/release-prep`` cites; core's response cache
-answers a second read of a path within its lifetime, so the run sends fewer requests than
-its calls.
+every attempt counted, the count in the log of ``live.yml`` that ``/release-prep`` cites.
 """
 
 import re
@@ -43,7 +58,7 @@ from datetime import datetime
 from typing import Any
 
 import pytest
-from xippios.core import PackagedCodes, ResultMeta
+from xippios.core import NotFoundError, PackagedCodes, ResultMeta
 from xippios.core.testing.live import *  # noqa: F403
 from xippios.usda.fas import Gateway
 
@@ -70,8 +85,33 @@ NO_LIVE_LIST: dict[str, str] = {}  # every packaged list is compared
 pytestmark = [pytest.mark.live, pytest.mark.anyio]
 
 PARTNER = validate_partner_code("IC")  # Iceland, in the packaged countries list
-YEAR, MONTH = 2026, 8
+UNKNOWN = "ZZ"
+"""A code that the packaged countries list lacks, the probes' partner and reporter."""
+NEW_YORK = 10
+"""The customs district of the filter's call where the month holds no district record."""
 RELEASE_TIME = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$")
+
+
+def _month(year: int, month: int) -> str:
+    """A month as the records' ``date`` and the release list write it: ``"202608"``."""
+    return f"{year}{month:02d}"
+
+
+def _before(year: int, month: int, months: int) -> tuple[int, int]:
+    """The month ``months`` before ``year`` and ``month``, as its year and month."""
+    index = year * 12 + month - 1 - months
+    return index // 12, index % 12 + 1
+
+
+async def _newest(product_type: ProductType) -> tuple[int, int]:
+    """The newest month of the flow's Census release list, as its year and month.
+
+    ``get_census_release_dates`` reads the list, which the client keeps for an hour, so only
+    the first read of each flow sends a request.
+    """
+    listed = await tasks.get_census_release_dates_async(product_type)
+    newest = max(r.statistical_year_month for r in listed.data)
+    return int(newest[:4]), int(newest[4:])
 
 
 def _vintage_is_a_release_time(vintage: str | None) -> None:
@@ -98,69 +138,84 @@ def _quota_is_the_gateways() -> None:
 
 
 async def test_get_census_exports_live(record_property: Callable[[str, object], None]) -> None:
-    result = await tasks.get_census_exports_async(PARTNER, YEAR, MONTH)
+    """The exports list's newest month: the list, then the month."""
+    year, month = await _newest(ProductType.X)
+    result = await tasks.get_census_exports_async(PARTNER, year, month)
     assert result.data
-    assert {(r.country_code, r.date) for r in result.data} == {(PARTNER, "202608")}
+    assert {(r.country_code, r.date) for r in result.data} == {(PARTNER, _month(year, month))}
     _vintage_is_a_release_time(result.meta.vintage)
     _published_naive(result.meta)
     _quota_is_the_gateways()
+    record_property("month", _month(year, month))
     record_property("records", len(result.data))
     record_property("vintage", result.meta.vintage)
 
 
 async def test_get_census_imports_live(record_property: Callable[[str, object], None]) -> None:
-    result = await tasks.get_census_imports_async(PARTNER, YEAR, MONTH)
+    """The imports list's newest month: the list, then the month."""
+    year, month = await _newest(ProductType.M)
+    result = await tasks.get_census_imports_async(PARTNER, year, month)
     assert result.data
-    assert {(r.country_code, r.date) for r in result.data} == {(PARTNER, "202608")}
+    assert {(r.country_code, r.date) for r in result.data} == {(PARTNER, _month(year, month))}
     _vintage_is_a_release_time(result.meta.vintage)
     _published_naive(result.meta)
     _quota_is_the_gateways()
+    record_property("month", _month(year, month))
     record_property("records", len(result.data))
     record_property("vintage", result.meta.vintage)
 
 
+@pytest.mark.parametrize("product_type", [ProductType.X, ProductType.M], ids=["X", "M"])
 async def test_get_census_release_dates_live(
-    record_property: Callable[[str, object], None],
+    product_type: ProductType, record_property: Callable[[str, object], None]
 ) -> None:
-    result = await tasks.get_census_release_dates_async(ProductType.X)
+    """Either list from the client's cache, whole and for its newest year."""
+    result = await tasks.get_census_release_dates_async(product_type)
     months = [r.statistical_year_month for r in result.data]
     assert max(months) >= "202608"
     assert min(months) == "196701"
     assert months == sorted(months, reverse=True), "newest first"
-    assert {r.product_type for r in result.data} == {ProductType.X}
+    assert {r.product_type for r in result.data} == {product_type}
     _vintage_is_a_release_time(result.meta.vintage)
     _published_naive(result.meta)
     assert result.meta.vintage == max(r.release_time_stamp for r in result.data).isoformat()
     # The filter answers from the client's cache: no keyed call of its own.
+    newest_year = months[0][:4]
     one_year = await tasks.get_census_release_dates_async(
-        ProductType.X, statistical_year_month=f"{YEAR}"
+        product_type, statistical_year_month=newest_year
     )
     year_months = [r.statistical_year_month for r in one_year.data]
-    assert year_months == [month for month in months if month[:4] == f"{YEAR}"]
-    assert 8 <= len(year_months) <= 12
+    assert year_months == [month for month in months if month[:4] == newest_year]
+    assert 1 <= len(year_months) <= 12
     record_property("latest", months[0])
     record_property("released", result.data[0].release_time_stamp.isoformat())
 
 
 async def test_get_census_reexports_live(record_property: Callable[[str, object], None]) -> None:
-    result = await tasks.get_census_reexports_async(PARTNER, YEAR, MONTH)
-    assert {(r.country_code, r.date) for r in result.data} <= {(PARTNER, "202608")}
+    """The exports list's newest month, the list the re-exports read."""
+    year, month = await _newest(ProductType.X)
+    result = await tasks.get_census_reexports_async(PARTNER, year, month)
+    assert {(r.country_code, r.date) for r in result.data} <= {(PARTNER, _month(year, month))}
     assert result.meta.endpoint == "GATSData_GetCensusReExports"
     _no_vintage(result.meta)
+    record_property("month", _month(year, month))
     record_property("records", len(result.data))
 
 
 async def test_get_census_export_series_live(
     record_property: Callable[[str, object], None],
 ) -> None:
-    """June to August 2026: three data calls, the exports list from the cache."""
+    """The three months up to the exports list's newest: two data calls, the newest month and
+    the list from the cache."""
+    year, month = await _newest(ProductType.X)
+    start_year, start_month = _before(year, month, 2)
     result = await tasks.get_census_export_series_async(
-        PARTNER, start_year=YEAR, start_month=6, end_year=YEAR, end_month=MONTH
+        PARTNER, start_year=start_year, start_month=start_month, end_year=year, end_month=month
     )
     assert result.data
     dates = [r.date for r in result.data]
     assert dates == sorted(dates), "month order, oldest first"
-    assert set(dates) <= {"202606", "202607", "202608"}
+    assert set(dates) <= {_month(*_before(year, month, back)) for back in range(3)}
     assert {r.country_code for r in result.data} == {PARTNER}
     _vintage_is_a_release_time(result.meta.vintage)
     assert result.meta.endpoint == "GATSData_GetCensusExports"
@@ -173,14 +228,17 @@ async def test_get_census_export_series_live(
 async def test_get_census_import_series_live(
     record_property: Callable[[str, object], None],
 ) -> None:
-    """July and August 2026: two data calls, the imports list from the cache."""
+    """The two months up to the imports list's newest: one data call, the newest month and
+    the list from the cache."""
+    year, month = await _newest(ProductType.M)
+    start_year, start_month = _before(year, month, 1)
     result = await tasks.get_census_import_series_async(
-        PARTNER, start_year=YEAR, start_month=7, end_year=YEAR, end_month=MONTH
+        PARTNER, start_year=start_year, start_month=start_month, end_year=year, end_month=month
     )
     assert result.data
     dates = [r.date for r in result.data]
     assert dates == sorted(dates), "month order, oldest first"
-    assert set(dates) <= {"202607", "202608"}
+    assert set(dates) <= {_month(start_year, start_month), _month(year, month)}
     assert {r.country_code for r in result.data} == {PARTNER}
     _vintage_is_a_release_time(result.meta.vintage)
     assert result.meta.endpoint == "GATSData_GetCensusImport"
@@ -193,16 +251,18 @@ async def test_get_census_import_series_live(
 async def test_get_census_reexport_series_live(
     record_property: Callable[[str, object], None],
 ) -> None:
-    """July and August 2026: two data calls, the exports list from the cache. A month
-    may hold no re-exports, so the records may be none."""
+    """The two months up to the exports list's newest: one data call, the newest month and
+    the list from the cache. A month may hold no re-exports, so the records may be none."""
+    year, month = await _newest(ProductType.X)
+    start_year, start_month = _before(year, month, 1)
     result = await tasks.get_census_reexport_series_async(
-        PARTNER, start_year=YEAR, start_month=7, end_year=YEAR, end_month=MONTH
+        PARTNER, start_year=start_year, start_month=start_month, end_year=year, end_month=month
     )
     dates = [r.date for r in result.data]
     assert dates == sorted(dates), "month order, oldest first"
     assert {(r.country_code, r.date) for r in result.data} <= {
-        (PARTNER, "202607"),
-        (PARTNER, "202608"),
+        (PARTNER, _month(start_year, start_month)),
+        (PARTNER, _month(year, month)),
     }
     assert result.meta.endpoint == "GATSData_GetCensusReExports"
     _no_vintage(result.meta)
@@ -215,27 +275,50 @@ def _districts() -> set[int]:
 
 
 @pytest.mark.parametrize(
-    ("task", "endpoint"),
+    ("task", "flow", "endpoint"),
     [
-        ("get_customs_district_exports", "GATSData_GetCustomsDistrictsExports"),
-        ("get_customs_district_imports", "GATSData_GetCustomsDistrictsImports"),
-        ("get_customs_district_reexports", "GATSData_GetCustomsDistrictsReExports"),
+        ("get_customs_district_exports", ProductType.X, "GATSData_GetCustomsDistrictsExports"),
+        ("get_customs_district_imports", ProductType.M, "GATSData_GetCustomsDistrictsImports"),
+        ("get_customs_district_reexports", ProductType.X, "GATSData_GetCustomsDistrictsReExports"),
     ],
+    ids=["exports", "imports", "re_exports"],
 )
 async def test_customs_district_task_live(
-    task: str, endpoint: str, record_property: Callable[[str, object], None]
+    task: str,
+    flow: ProductType,
+    endpoint: str,
+    record_property: Callable[[str, object], None],
 ) -> None:
-    result = await getattr(tasks, f"{task}_async")(PARTNER, YEAR, MONTH)
-    assert {(r.country_code, r.date) for r in result.data} <= {(PARTNER, "202608")}
+    """The newest month of the list the task reads, the imports list for the imports."""
+    year, month = await _newest(flow)
+    result = await getattr(tasks, f"{task}_async")(PARTNER, year, month)
+    assert {(r.country_code, r.date) for r in result.data} <= {(PARTNER, _month(year, month))}
     districts = {r.customs_district_id for r in result.data}
     assert districts <= _districts(), "every district is packaged"
     assert result.meta.endpoint == endpoint
     _no_vintage(result.meta)
+    record_property("month", _month(year, month))
     record_property("records", len(result.data))
     record_property("districts", sorted(districts))
 
 
+async def test_customs_district_id_live(record_property: Callable[[str, object], None]) -> None:
+    """One district of the imports month the test before read: the month and the list from
+    the cache, so the filter sends no request of its own."""
+    year, month = await _newest(ProductType.M)
+    whole = await tasks.get_customs_district_imports_async(PARTNER, year, month)
+    district = next((r.customs_district_id for r in whole.data), NEW_YORK)
+    result = await tasks.get_customs_district_imports_async(
+        PARTNER, year, month, customs_district_id=district
+    )
+    assert result.data == [r for r in whole.data if r.customs_district_id == district]
+    assert result.meta.request["customs_district_id"] == district
+    record_property("district", district)
+    record_property("records", len(result.data))
+
+
 async def test_list_commodities_live(record_property: Callable[[str, object], None]) -> None:
+    """The HS10 list, one request; the product type's call from the cache."""
     result = await tasks.list_commodities_async(search="wheat")
     assert result.data
     assert all(
@@ -245,7 +328,11 @@ async def test_list_commodities_live(record_property: Callable[[str, object], No
     assert {c.product_type for c in result.data} <= {"X", "M", "T", "B"}
     assert (result.meta.vintage, result.meta.published_at) == (None, None)
     assert result.meta.endpoint == "GATSData_GetCommodities"
+    imports = await tasks.list_commodities_async(product_type="M")
+    assert imports.data
+    assert {c.product_type for c in imports.data} == {"M"}
     record_property("records", len(result.data))
+    record_property("imports", len(imports.data))
 
 
 UN_YEAR = 2019
@@ -297,13 +384,73 @@ async def test_un_data_task_live(
     record_property("vintage", result.meta.vintage)
 
 
-async def test_get_un_release_dates_live(record_property: Callable[[str, object], None]) -> None:
-    result = await tasks.get_un_release_dates_async(ProductType.X, reporter_code="IC")
+async def test_un_partner_country_code_live(record_property: Callable[[str, object], None]) -> None:
+    """Iceland's 2019 exports to the United States: the reporter-year the test before read,
+    which the client keeps for a day, so the filter sends no request of its own."""
+    whole = await tasks.get_un_exports_async("IC", UN_YEAR)
+    result = await tasks.get_un_exports_async("IC", UN_YEAR, partner_country_code="US")
+    assert result.data
+    assert result.data == [r for r in whole.data if r.partner_country_code == "US"]
+    assert result.meta.request["partner_country_code"] == "US"
+    record_property("records", len(result.data))
+
+
+@pytest.mark.parametrize(
+    ("product_type", "reporter_code"),
+    [(ProductType.X, "IC"), (ProductType.M, "TP")],
+    ids=["X_IC", "M_TP"],
+)
+async def test_get_un_release_dates_live(
+    product_type: ProductType,
+    reporter_code: str,
+    record_property: Callable[[str, object], None],
+) -> None:
+    """Either list from the client's cache, which the UN Trade data tests filled."""
+    result = await tasks.get_un_release_dates_async(product_type, reporter_code=reporter_code)
     years = [r.statistical_year for r in result.data]
     assert str(UN_YEAR) in years
     assert years == sorted(years, reverse=True), "newest first"
-    assert {(r.reporter_code, r.product_type) for r in result.data} == {("IC", ProductType.X)}
+    assert {(r.reporter_code, r.product_type) for r in result.data} == {
+        (reporter_code, product_type)
+    }
     assert (result.meta.published_at, result.meta.vintage) == (None, None)
     record_property("years", len(years))
     record_property("latest", years[0])
     record_property("released", result.data[0].release_time_stamp.isoformat())
+
+
+async def test_an_unknown_partner_answers_the_empty_list_live(
+    record_property: Callable[[str, object], None],
+) -> None:
+    """``ZZ`` through the exports wrapper in the exports list's newest month: GATS answers
+    ``[]``, as for a listed partner without trade, which is why ``params`` refuses a code the
+    countries list lacks before any request ("An unknown code answers the empty list")."""
+    assert UNKNOWN not in _listed(COUNTRIES)
+    year, month = await _newest(ProductType.X)
+    answer = await api.get_census_exports(UNKNOWN, year, month)
+    assert answer.payload == []
+    record_property("month", _month(year, month))
+
+
+async def test_month_13_answers_an_empty_404_live() -> None:
+    """Month 13 through the exports wrapper: GATS answers HTTP 404 with an empty body, core's
+    ``NotFoundError`` naming the method and path, sent once, which is why ``params`` refuses a
+    month outside 1 to 12 before any request ("Month 0, month 13 and a year that is no number
+    answer HTTP 404 with an empty body")."""
+    year, _ = await _newest(ProductType.X)
+    path = f"/api/gats/censusExports/partnerCode/{PARTNER}/year/{year}/month/13"
+    with pytest.raises(NotFoundError) as info:
+        await api.get_census_exports(PARTNER, year, 13)
+    assert info.value.message == f"404 from GET {path}: Not Found"
+
+
+async def test_an_unknown_reporter_answers_the_empty_list_live(
+    record_property: Callable[[str, object], None],
+) -> None:
+    """``ZZ`` through the UN Trade exports wrapper for 2019: GATS answers ``[]``, as for a
+    reporter-year without a release, which is why ``params`` refuses a code the countries list
+    lacks before any request."""
+    assert UNKNOWN not in _listed(COUNTRIES)
+    answer = await api.get_un_trade_exports(UNKNOWN, str(UN_YEAR))
+    assert answer.payload == []
+    record_property("year", UN_YEAR)

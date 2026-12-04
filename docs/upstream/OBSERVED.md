@@ -264,8 +264,9 @@ code of `"AC"` (Antigua and Barbuda), one of the nine codes under it, at no lowe
 Census imports by HS10 code, as Iceland's do. `"AS"` (Australia, discontinued 198712)
 answered the 669 exports of its child `"A2"` apart from the code, while `"NF"` (Norfolk
 Island), `"CK"` (Cocos (Keeling) Islands) and `"KT"` (Christmas Island), three more of its
-children, answered none. So `AS`'s answer is `A2`'s alone and the sum of its children's
-alike, and no recording shows whether a parent's records are the sum of its children's.
+children, answered none. So `AS`'s answer is `A2`'s alone and the sum of the children
+recorded alike, `"HM"` (Heard Island and McDonald Islands) not recorded, and no recording
+shows whether a parent's records are the sum of its children's.
 
 Probe: 2026-10-28, `GATSData_GetCensusExports`; samples
 `tests/fixtures/get_census_exports/Y1_2026_8.json`,

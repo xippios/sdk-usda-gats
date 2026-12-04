@@ -5,16 +5,18 @@ ids, an import record five fields more, and neither the snapshot nor a record sa
 goes with which quantity, what each value holds or in which currency
 (https://github.com/xippios/sdk-usda-gats/issues/26). GATS serves these records "as reported
 by US Census Bureau", and the Census Bureau publishes its figures in its international trade
-API without a key. One run reads, once each, the five requests of ``REQUESTS`` from
-api.census.gov: the variable lists of its two datasets by HS code, exports and imports, then
-the HS10 exports to China (``CTY_CODE`` 5700) and to Iceland (4000) and the HS10 imports from
-China, all of August 2026, the exports by ``DF``, domestic (1) and foreign (2) exports apart.
-Then it sets the answers beside four recordings of GATS for the same month, the exports to
-China and to Iceland, the re-exports to Iceland and the imports from China (``BESIDE``): for
-each of GATS's fields, how many records equal each Census field of their HS10 code, and
-whether each record's unit ids name the units that Census gives its two quantities. Census
-applies its corrections once a year, as GATS's snapshot says, so the recordings of
-2026-10-25 and 2026-10-26 still stand for the month.
+API, whose variable lists answer without a key while every data query takes one: a data
+request without a key is redirected to the API's page of a missing key, as both runs of
+2026-12-04 showed, and the run stops there. One run reads, once each, the five requests of
+``REQUESTS`` from api.census.gov: the variable lists of its two datasets by HS code, exports
+and imports, then the HS10 exports to China (``CTY_CODE`` 5700) and to Iceland (4000) and the
+HS10 imports from China, all of August 2026, the exports by ``DF``, domestic (1) and foreign
+(2) exports apart. Then it sets the answers beside four recordings of GATS for the same
+month, the exports to China and to Iceland, the re-exports to Iceland and the imports from
+China (``BESIDE``): for each of GATS's fields, how many records equal each Census field of
+their HS10 code, and whether each record's unit ids name the units that Census gives its two
+quantities. Census applies its corrections once a year, as GATS's snapshot says, so the
+recordings of 2026-10-25 and 2026-10-26 still stand for the month.
 
 That is ``LIMIT``, 5 requests without a key to api.census.gov, each sent by core's
 ``send_once`` through a client of this package's name that holds no key, one request every

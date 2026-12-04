@@ -5,8 +5,9 @@
   district imports add up to its Census imports by HS10 code, as Iceland's do.
 - `CK` (Cocos (Keeling) Islands) and `KT` (Christmas Island), children of `AS`
   (Australia), answer the exports of August 2026 with an empty list, as `NF` (Norfolk
-  Island) did. So `AS`'s 669 records are `A2`'s alone and the sum of its children's alike,
-  and whether a parent answers the sum of its children stays open.
+  Island) did. So `AS`'s 669 records are `A2`'s alone and the sum of the children recorded
+  alike, `HM` (Heard Island and McDonald Islands) not recorded, and whether a parent answers
+  the sum of its children stays open.
 - The region codes `05`, `13` and `16` answer the exports of August 2026 with an empty
   list, as `01` and `18` did.
 - The Census Bureau's international trade API answers its variable lists without a key and

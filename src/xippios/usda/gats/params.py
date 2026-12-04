@@ -402,9 +402,10 @@ def leaf_last_month(partner_code: str) -> str | None:
     (Australia, discontinued 198712) answers the 669 exports of ``A2`` (Australia), its
     child of the same name, apart from the code, while ``NF`` (Norfolk Island), ``CK``
     (Cocos (Keeling) Islands) and ``KT`` (Christmas Island), three more children, answer
-    ``[]``, so that ``A2`` alone and the sum of the children answer alike. On that evidence
-    the package accepts every parent for every month, by decision: the other parents were
-    not recorded, and a parent has no last month here. The remaining
+    ``[]``, so that ``A2`` alone and the sum of the children recorded answer alike, ``HM``
+    (Heard Island and McDonald Islands) not recorded. On that evidence the package accepts
+    every parent for every month, by decision: the other parents were not recorded, and a
+    parent has no last month here. The remaining
     7 of the 26 are leaves, nobody's parent: ``D1`` and ``DA`` (Denmark), ``GC`` and ``GE``
     (the two former Germanys), ``RB`` (Serbia and Kosovo), ``YE`` and ``YS`` (the two former
     Yemens). The package reads a leaf's ``discontinuedOn`` as its last month: a month after

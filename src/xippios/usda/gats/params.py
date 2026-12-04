@@ -23,8 +23,10 @@ other code's parent is a period without data, answered with ``leaf_note``
 the countries list marks discontinued in 1987, such as ``DA`` (Denmark), for 2019. The other
 checks need no list: a four-digit year, a month from 1 to 12, an HS10 code or prefix of 1 to
 10 digits, an HS6 prefix of 1 to 5, for the ``list_hs6_commodities`` filter an HS6 code or
-prefix of 1 to 6 (``validate_hs6_prefix``) and for the Census release lists' filter one year
-or one month as text (``validate_statistical_year_month``). All of them run before any call.
+prefix of 1 to 6 (``validate_hs6_prefix``), for the Census release lists' filter one year
+or one month as text (``validate_statistical_year_month``) and for their ``since`` a time
+without a zone, the reader that core's ``newer_than`` is handed (``validate_since``). All of
+them run before any call.
 
 Refresh policy: ``/refresh-reference-data`` runs as a PR of its own before the release
 PR, never inside it (conventions §12), and whenever a validation failure names a code the
@@ -34,6 +36,7 @@ package lacks.
 import functools
 import re
 from collections.abc import Collection, Mapping, Sequence
+from datetime import datetime
 from typing import Any
 
 from xippios.core import InvalidRequestError, PackagedCodes, PackagedList, closest
@@ -67,6 +70,7 @@ __all__ = [
     "validate_partner_code",
     "validate_partner_month",
     "validate_reporter_code",
+    "validate_since",
     "validate_statistical_year_month",
     "validate_year",
 ]
@@ -571,6 +575,56 @@ def validate_statistical_year_month(statistical_year_month: str) -> str:
             source=SOURCE,
         )
     return statistical_year_month
+
+
+SINCE_EXAMPLE = "2026-10-06T08:00:00"
+"""``meta.vintage`` of both Census release lists as recorded, the ``since`` a refusal names."""
+
+
+def validate_since(since: object) -> datetime:
+    """Read ``since``, the ``meta.vintage`` text of an earlier call, as the naive time it names.
+
+    The package's own reader of its vintage text, which core's ``newer_than`` is handed,
+    since core ships none (sdk-core ADR-0052, decision 1; ADR-0059, decision 4). GATS prints
+    its release times without a zone (``releaseTimeStamp``, ``"2026-10-06T08:00:00"``), and
+    ``meta.vintage`` keeps that text, so ``datetime.fromisoformat`` reads it back; a date
+    alone (``"2026-10-06"``) is its midnight. A time with a zone is refused, never converted,
+    since comparing it with GATS's would invent a zone for them (conventions §4; sdk-core
+    ADR-0041, decision 2), and so is a text that is no ISO date and time.
+    ``get_census_release_dates`` calls it before its request, so its refusal says that
+    nothing was sent (conventions §5; sdk-core ADR-0052, decision 5).
+
+    Args:
+        since: E.g. ``"2026-10-06T08:00:00"`` (the Census lists' newest release as
+            recorded), ``"2026-09-03T08:00:00"``, ``"2026-10-06"``.
+
+    Returns:
+        The naive time, e.g. ``datetime(2026, 10, 6, 8, 0)``, which compares with a
+        release record's ``release_time_stamp``.
+
+    Raises:
+        InvalidRequestError: When ``since`` is not text, is no ISO date and time, or carries
+            a time zone (``"Z"``, ``"+00:00"``).
+    """
+    parsed = None
+    if isinstance(since, str):
+        try:
+            parsed = datetime.fromisoformat(since)
+        except ValueError:
+            parsed = None
+    if parsed is not None and parsed.tzinfo is None:
+        return parsed
+    if not isinstance(since, str):
+        reason = "it is not text"
+    elif parsed is None:
+        reason = "it is not an ISO date and time"
+    else:
+        reason = "it carries a time zone, and GATS's release times carry none"
+    raise InvalidRequestError(
+        "since must be the meta.vintage text of an earlier call, an ISO date and time without "
+        f"a time zone such as {SINCE_EXAMPLE!r}; got {since!r}, and {reason}. Nothing was sent.",
+        source=SOURCE,
+    )
 
 
 def validate_month(month: int) -> int:

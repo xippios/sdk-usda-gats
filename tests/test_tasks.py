@@ -74,7 +74,8 @@ HS10_NOTE = "filter by hs10_code, a full code or a prefix such as the chapter '0
 RELEASE_DATES_NOTE = (
     "the list runs newest first, so the rows shown are the latest released months; "
     "200 months reach back more than sixteen years; filter by statistical_year_month, a "
-    "year such as '1987' or a month such as '198706', to see the rest"
+    "year such as '1987' or a month such as '198706', to see the rest, or by since, the "
+    "meta.vintage of an earlier call, to see the months released after it"
 )
 RELEASED_2026_08 = "2026-10-06T08:00:00"
 """``releaseTimeStamp`` of ``"202608"`` in both recorded release lists, as upstream wrote it."""
@@ -510,7 +511,9 @@ CALL_FORMS = {
     "get_census_export_series": f"({_RANGE})",
     "get_census_import_series": f"({_RANGE})",
     "get_census_reexport_series": f"({_RANGE})",
-    "get_census_release_dates": f"({_PRODUCT_TYPE}, *, statistical_year_month: str | None = None)",
+    "get_census_release_dates": (
+        f"({_PRODUCT_TYPE}, *, statistical_year_month: str | None = None, since: str | None = None)"
+    ),
     "get_un_exports": f"({_UN})",
     "get_un_imports": f"({_UN})",
     "get_un_reexports": f"({_UN})",
@@ -522,7 +525,10 @@ CALL_FORMS = {
         "(*, search: str | None = None, hs10_code: str | None = None, "
         "product_type: str | None = None)"
     ),
-    "list_countries": "(*, region_code: str | None = None, search: str | None = None)",
+    "list_countries": (
+        "(*, region_code: str | None = None, search: str | None = None, "
+        "country_parent_code: str | None = None)"
+    ),
     "list_customs_districts": "()",
     "list_hs6_commodities": "(*, search: str | None = None, hs6_code: str | None = None)",
     "list_regions": "()",
@@ -530,8 +536,9 @@ CALL_FORMS = {
 }
 """The arguments of each task, its return left out: those that identify a record positional
 in the order of upstream's path, every filter and every argument of the package's own
-keyword-only, and the three filters that read a field named after it (sdk-core ADR-0061,
-decisions 2 and 5; https://github.com/xippios/sdk-usda-esr/issues/60, part 1)."""
+keyword-only, the four filters that read a field named after it and the Census list's
+``since``, a vintage taken back (sdk-core ADR-0061, decisions 2, 4 and 5;
+https://github.com/xippios/sdk-usda-esr/issues/60, part 1)."""
 
 
 @pytest.mark.parametrize("name", sorted(CALL_FORMS))
@@ -1123,7 +1130,10 @@ def test_get_census_release_dates(
     assert {r.product_type for r in result.data} == {product_type}
     assert result.meta.endpoint == endpoint
     assert result.meta.request == {"product_type": product_type.value}
-    assert (result.meta.published_at, result.meta.vintage) == (None, None)
+    # The newest release of the list as upstream wrote it (conventions §4).
+    assert result.meta.vintage == RELEASED_2026_08 == _release_time(fixture, "202608")
+    assert result.meta.vintage == max(r.release_time_stamp for r in result.data).isoformat()
+    _published_naive(result.meta)
     # Fetched now, from the wire: the time the answer arrived, not the recording's.
     assert_time_between(result.meta.retrieved_at, before, after)
     assert sent_urls(route) == [url]
@@ -1168,7 +1178,8 @@ def test_statistical_year_month_keeps_the_months_it_starts_after_the_one_request
     field it reads, keeps the records whose ``statisticalYearMonth`` starts with it, a year
     or one month, newest first as upstream sends them, record for record the whole list's;
     a prefix no record starts with gives an empty list, not an error. The filter is not sent
-    upstream and is recorded in ``meta.request`` (sdk-core ADR-0061, decision 2)."""
+    upstream and is recorded in ``meta.request`` (sdk-core ADR-0061, decision 2), and the
+    vintage stays the whole list's newest release, an empty answer's too (conventions §4)."""
     route = replay_fixture(EXPORT_RELEASES, "all")
     whole = tasks.get_census_release_dates(ProductType.X).data
     result = tasks.get_census_release_dates(
@@ -1180,7 +1191,8 @@ def test_statistical_year_month_keeps_the_months_it_starts_after_the_one_request
         "product_type": "X",
         "statistical_year_month": statistical_year_month,
     }
-    assert (result.meta.published_at, result.meta.vintage) == (None, None)
+    assert result.meta.vintage == RELEASED_2026_08
+    _published_naive(result.meta)
     entry = cache.get(cache_key("GET", httpx.URL(EXPORT_RELEASES_URL)))
     assert entry is not None
     assert result.meta.retrieved_at == datetime.fromtimestamp(entry.stored_at, UTC)
@@ -1241,6 +1253,149 @@ async def test_the_release_dates_tool_with_statistical_year_month_end_to_end(
     month = await mcp_call(server, tool, {"product_type": "M", "statistical_year_month": "202608"})
     assert [row["statistical_year_month"] for row in month["data"]] == ["202608"]
     assert sent_urls(route) == [IMPORT_RELEASES_URL], "the later calls from the cache"
+
+
+SINCE_REFUSED = (
+    "since must be the meta.vintage text of an earlier call, an ISO date and time without a "
+    "time zone such as '2026-10-06T08:00:00'; got {since!r}, and {reason}. Nothing was sent."
+)
+"""The refusal of a ``since`` that the package's reader cannot read, before the request."""
+
+
+@pytest.mark.parametrize(
+    ("since", "months"),
+    [
+        ("2026-09-03T08:00:00", ["202608"]),
+        (RELEASED_2026_08, []),
+        ("2026-06-24T08:00:00", ["202608", "202607", "202606", "202605"]),
+        ("2026-10-06", ["202608"]),
+    ],
+    ids=["after_202607", "the_newest_keeps_none", "the_revision_is_no_newer", "a_day_alone"],
+)
+@pytest.mark.parametrize(
+    ("product_type", "fixture", "url"),
+    [
+        (ProductType.X, EXPORT_RELEASES, EXPORT_RELEASES_URL),
+        (ProductType.M, IMPORT_RELEASES, IMPORT_RELEASES_URL),
+    ],
+    ids=["X", "M"],
+)
+def test_since_keeps_the_months_released_strictly_after_it(
+    replay_fixture: ReplayFixture,
+    product_type: ProductType,
+    fixture: str,
+    url: str,
+    since: str,
+    months: list[str],
+) -> None:
+    """``since``, the ``meta.vintage`` of an earlier call, keeps the months whose release
+    time is strictly later, in upstream's order, by core's ``newer_than``: the vintage itself
+    keeps none, the annual revision's ``2026-06-24T08:00:00`` keeps the four months released
+    after it and none of the 36 it revised at that time, and a day alone is its midnight. The
+    vintage stays the whole list's newest release, the marker to store for the next call
+    (conventions §4; sdk-core ADR-0052; https://github.com/xippios/sdk-usda-gats/issues/43)."""
+    route = replay_fixture(fixture, "all")
+    result = tasks.get_census_release_dates(product_type, since=since)
+    assert [r.statistical_year_month for r in result.data] == months
+    assert all(r.release_time_stamp > datetime.fromisoformat(since) for r in result.data)
+    assert result.meta.vintage == RELEASED_2026_08
+    _published_naive(result.meta)
+    assert result.meta.request == {"product_type": product_type.value, "since": since}
+    assert sent_urls(route) == [url], "one request, the filter not sent"
+
+
+def test_since_and_statistical_year_month_together(replay_fixture: ReplayFixture) -> None:
+    """Both filters apply after the one request: 2025's twelve months, re-released at
+    ``2026-06-24T08:00:00``, are all newer than ``2026-06-01T00:00:00`` and none newer than
+    the revision's own time; the vintage is the whole list's newest, August 2026's, which
+    neither answer holds."""
+    route = replay_fixture(IMPORT_RELEASES, "all")
+    revised = tasks.get_census_release_dates(
+        ProductType.M, statistical_year_month="2025", since="2026-06-01T00:00:00"
+    )
+    assert [r.statistical_year_month for r in revised.data] == [
+        f"2025{month:02d}" for month in range(12, 0, -1)
+    ]
+    assert revised.meta.vintage == RELEASED_2026_08
+    assert revised.meta.request == {
+        "product_type": "M",
+        "statistical_year_month": "2025",
+        "since": "2026-06-01T00:00:00",
+    }
+    unchanged = tasks.get_census_release_dates(
+        ProductType.M, statistical_year_month="2025", since="2026-06-24T08:00:00"
+    )
+    assert unchanged.data == []
+    assert unchanged.meta.vintage == RELEASED_2026_08
+    _published_naive(unchanged.meta)
+    assert sent_urls(route) == [IMPORT_RELEASES_URL]
+
+
+SINCE_REFUSALS = [
+    ("2026-10-06T08:00:00Z", "it carries a time zone, and GATS's release times carry none"),
+    ("2026-10-06T08:00:00+00:00", "it carries a time zone, and GATS's release times carry none"),
+    ("2026-10-06T08:00:00-05:00", "it carries a time zone, and GATS's release times carry none"),
+    ("yesterday", "it is not an ISO date and time"),
+    ("", "it is not an ISO date and time"),
+    ("202608", "it is not an ISO date and time"),
+    ("2026-13-01T00:00:00", "it is not an ISO date and time"),
+    (" 2026-10-06T08:00:00", "it is not an ISO date and time"),
+    (20261006, "it is not text"),
+    (datetime(2026, 10, 6, 8), "it is not text"),
+]
+"""``since`` values the reader refuses, with the reason the refusal gives: each is an input
+of the test, not an answer from GATS."""
+
+
+@pytest.mark.parametrize(
+    ("since", "reason"), SINCE_REFUSALS, ids=[str(since) for since, _ in SINCE_REFUSALS]
+)
+def test_a_since_with_a_zone_or_unreadable_is_refused_before_the_request(
+    respx_mock: respx.MockRouter, since: object, reason: str
+) -> None:
+    """GATS prints its release times without a zone, so a ``since`` with one cannot be
+    compared without inventing one and is refused, never converted, as is a text that is no
+    ISO date and time or a value that is no text; the task refuses it before its request,
+    for either list, with ``InvalidRequestError`` (conventions §4 and §5; sdk-core ADR-0052,
+    decision 5); respx is active with no route mounted."""
+    expected = SINCE_REFUSED.format(since=since, reason=reason)
+    calls: list[Callable[[], Any]] = [
+        lambda: tasks.get_census_release_dates(ProductType.X, since=since),  # type: ignore[arg-type]
+        lambda: tasks.get_census_release_dates(ProductType.M, since=since),  # type: ignore[arg-type]
+    ]
+    for call in calls:
+        with pytest.raises(InvalidRequestError) as info:
+            call()
+        assert info.value.message == expected
+    assert respx_mock.calls.call_count == 0
+
+
+def test_a_filter_refused_before_since_is_named_first(respx_mock: respx.MockRouter) -> None:
+    """One refusal names the first problem, the filters in the order of the call form: a
+    ``statistical_year_month`` refused before an unreadable ``since`` (sdk-core ADR-0061,
+    decision 7)."""
+    with pytest.raises(InvalidRequestError, match=r"^statistical_year_month must be"):
+        tasks.get_census_release_dates(ProductType.X, statistical_year_month="26", since="x")
+    assert respx_mock.calls.call_count == 0
+
+
+@pytest.mark.anyio
+async def test_the_release_dates_tool_takes_since_end_to_end(
+    replay_fixture: ReplayFixture,
+) -> None:
+    """Over MCP ``since`` keeps August 2026 alone, without a note, the vintage the list's
+    newest; a ``since`` with a zone is the tool's error, nothing sent."""
+    route = replay_fixture(EXPORT_RELEASES, "all")
+    tool = "usda_gats_get_census_release_dates"
+    payload = await mcp_call(server, tool, {"product_type": "X", "since": "2026-09-03T08:00:00"})
+    assert [row["statistical_year_month"] for row in payload["data"]] == ["202608"]
+    assert "note" not in payload
+    assert payload["meta"]["vintage"] == RELEASED_2026_08
+    assert payload["meta"]["published_at_naive"] is True
+    assert payload["meta"]["request"] == {"product_type": "X", "since": "2026-09-03T08:00:00"}
+    with pytest.raises(AssertionError, match="error: InvalidRequestError: since must be"):
+        await mcp_call(server, tool, {"product_type": "X", "since": "2026-09-03T08:00:00Z"})
+    assert sent_urls(route) == [EXPORT_RELEASES_URL]
 
 
 @pytest.mark.anyio
@@ -2025,7 +2180,7 @@ async def test_the_series_tools_name_the_filter_and_a_shorter_range_when_cut(
 ) -> None:
     """China in August 2026 alone over MCP: cut at the default cap with a note that says
     the rows run oldest first and names ``hs10_code`` and fewer months (sdk-core ADR-0038), at 200
-    exports rows and at 185 imports rows, where the 64 KB cap cuts the wider rows first,
+    exports rows and at 177 imports rows, where the 64 KB cap cuts the wider rows first,
     as the month tools are cut; the chapter filter comes back whole."""
     replay_fixture(release_list, "all")
     data = replay_fixture(fixture, "CH_2026_8")
@@ -3013,6 +3168,31 @@ def test_un_release_dates_filter_by_reporter_and_year(replay_fixture: ReplayFixt
         == 1
     )
     assert tasks.get_un_release_dates(ProductType.X, reporter_code="CD").data == []
+
+
+def test_the_un_release_lists_keep_their_vintage_empty_and_take_no_since(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """The UN Trade feed is frozen, and a frozen feed's list of release dates is no single
+    release, so ``get_un_release_dates`` keeps ``meta.vintage`` and ``meta.published_at``
+    empty, whole, filtered and empty alike, and takes no ``since``, the name of a vintage
+    taken back, where the Census list carries its newest release (conventions §4; sdk-core
+    ADR-0041, decision 10; ADR-0061, decision 4). The behavior stood before the Census list
+    took ``since``, so the test passes at its own commit."""
+    replay_fixture(UN_EXPORT_RELEASES, "all")
+    replay_fixture(UN_IMPORT_RELEASES, "all")
+    for result in (
+        tasks.get_un_release_dates(ProductType.X),
+        tasks.get_un_release_dates(ProductType.M),
+        tasks.get_un_release_dates(ProductType.X, reporter_code="IC"),
+        tasks.get_un_release_dates(ProductType.M, statistical_year=2019),
+        tasks.get_un_release_dates(ProductType.X, reporter_code="CD"),
+    ):
+        _no_vintage(result.meta)
+    assert "since" not in inspect.signature(tasks.get_un_release_dates_async).parameters
+    with pytest.raises(TypeError, match="since"):
+        tasks.get_un_release_dates(ProductType.X, since="2021-01-18T00:00:00")  # type: ignore[call-arg]
+    assert respx_mock.calls.call_count == 2, "the two lists, once each"
 
 
 @pytest.mark.anyio

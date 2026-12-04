@@ -15,9 +15,11 @@ listed partner with modest trade, so the nightly run stays light, in August 2026
 2026-10-06; ``vintage`` of the exports and imports tasks and their series is that month's
 release time as upstream writes it, a date and a time without a zone, and the re-export and
 customs-district tasks leave it empty, since the list they read is another flow's, as
-``get_un_reexports`` does. The UN Trade tasks ask for the reporter-years the fixtures hold, all of
-statistical year 2019: Iceland's exports of chapter 03, Sao Tome and Principe's imports,
-Macau's re-exports, and Iceland's years in the exports release list. The UN Trade feed is
+``get_un_reexports`` does; ``get_census_release_dates`` carries its list's newest release as
+``vintage``, and ``get_un_release_dates`` none, its feed being frozen. The UN Trade tasks ask
+for the reporter-years the fixtures hold, all of statistical year 2019: Iceland's exports of
+chapter 03, Sao Tome and Principe's imports, Macau's re-exports, and Iceland's years in the
+exports release list. The UN Trade feed is
 frozen, its newest release dated 2021-01-18 as recorded on 2026-10-26, so these tests assert
 what the answers show, codes from the packaged lists included, and never newer data.
 ``list_commodities`` fetches the HS10 list live, one call of about 7.6 MB.
@@ -126,7 +128,9 @@ async def test_get_census_release_dates_live(
     assert min(months) == "196701"
     assert months == sorted(months, reverse=True), "newest first"
     assert {r.product_type for r in result.data} == {ProductType.X}
-    assert (result.meta.published_at, result.meta.vintage) == (None, None)
+    _vintage_is_a_release_time(result.meta.vintage)
+    _published_naive(result.meta)
+    assert result.meta.vintage == max(r.release_time_stamp for r in result.data).isoformat()
     # The filter answers from the client's cache: no keyed call of its own.
     one_year = await tasks.get_census_release_dates_async(
         ProductType.X, statistical_year_month=f"{YEAR}"

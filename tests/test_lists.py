@@ -261,6 +261,115 @@ async def test_a_region_no_country_carries_is_an_error_over_mcp(
     assert not respx_mock.calls
 
 
+COUNTRIES_TASK = "list_countries (over MCP, the tool usda_gats_list_countries)"
+"""The countries list task as a refusal of a country code names it, with its MCP tool."""
+PARENT_REASON = (
+    "list_countries keeps the countries whose countryParentCode is country_parent_code, and "
+    "every countryParentCode of the packaged countries list is a code of that list, so a code "
+    "it lacks would keep no country, and the package refuses it."
+)
+"""Why ``list_countries`` refuses a ``country_parent_code`` the packaged list lacks."""
+
+
+def test_country_parent_code_keeps_a_parent_and_its_children(
+    respx_mock: respx.MockRouter,
+) -> None:
+    """``country_parent_code``, named after upstream's ``countryParentCode`` that it reads,
+    keeps the countries that name the code as their parent, by equality after the packaged
+    list is read: ``AS`` (Australia, discontinued in 198712) keeps itself, ``A2`` (Australia)
+    and four islands, in upstream order, while ``A2``, a listed code that no record names as
+    its parent, keeps none (sdk-core ADR-0061, decision 2;
+    https://github.com/xippios/sdk-usda-gats/issues/38). Every country has one parent, so the
+    parents' answers together are the whole list, and the code asked for is named in
+    ``meta.names`` whether the answer has rows or none (sdk-core ADR-0067, decision 3)."""
+    every = tasks.list_countries().data
+    australia = tasks.list_countries(country_parent_code="AS")
+    assert [c.country_code for c in australia.data] == ["AS", "A2", "CK", "HM", "KT", "NF"]
+    assert australia.data == [c for c in every if c.country_parent_code == "AS"], "upstream order"
+    assert australia.meta.request == {"country_parent_code": "AS"}
+    assert australia.meta.names["country_parent_code"] == {"AS": "Australia"}
+    child = tasks.list_countries(country_parent_code="A2")
+    assert child.data == []
+    assert child.meta.request == {"country_parent_code": "A2"}
+    assert child.meta.names["country_parent_code"] == {"A2": "Australia"}
+    assert [c.country_code for c in tasks.list_countries(country_parent_code="Y1").data] == [
+        "Y1",
+        "A1",
+        "DO",
+        "GJ",
+        "AC",
+        "AV",
+        "MH",
+        "ST",
+        "VC",
+        "VI",
+    ]
+    parents = {c.country_parent_code for c in every}
+    assert len(parents) == 256
+    assert sum(len(tasks.list_countries(country_parent_code=p).data) for p in parents) == 322
+    both = tasks.list_countries(region_code="R70", country_parent_code="AS", search="island")
+    assert [c.country_code for c in both.data] == ["CK", "HM", "KT", "NF"]
+    assert both.meta.request == {
+        "region_code": "R70",
+        "search": "island",
+        "country_parent_code": "AS",
+    }
+    assert not respx_mock.calls
+
+
+def test_a_parent_the_countries_list_lacks_is_refused_naming_the_closest(
+    respx_mock: respx.MockRouter,
+) -> None:
+    """Every ``countryParentCode`` of the packaged list is a code of that list, so a code it
+    lacks is one no record names as its parent: it is refused before any request, as a
+    ``region_code`` the regions list lacks is, naming the closest codes or, where none is
+    close, the list task (https://github.com/xippios/sdk-usda-gats/issues/31)."""
+    with pytest.raises(UnknownCode) as lower:
+        tasks.list_countries(country_parent_code="as")
+    assert (lower.value.param, lower.value.value, lower.value.list_name) == (
+        "country_parent_code",
+        "as",
+        "countries",
+    )
+    assert lower.value.closest[0] == ("AS", "Australia")
+    assert lower.value.message.startswith(
+        "'as' is not a country_parent_code in the packaged countries list (fetched "
+        "2026-10-28). Nothing was sent. Did you mean AS (Australia)"
+    )
+    assert PARENT_REASON in lower.value.message
+    with pytest.raises(UnknownCode) as unknown:
+        tasks.list_countries(country_parent_code="ZZ")
+    assert unknown.value.closest == ()
+    assert COUNTRIES_TASK in unknown.value.message, "no code is close: the list task"
+    assert PARENT_REASON in unknown.value.message
+    with pytest.raises(InvalidRequestError, match=r"^country_parent_code must be a two-character"):
+        tasks.list_countries(country_parent_code=5)  # type: ignore[arg-type]
+    assert not respx_mock.calls
+
+
+@pytest.mark.anyio
+async def test_country_parent_code_over_mcp(respx_mock: respx.MockRouter) -> None:
+    """The tool takes the filter and names the code asked for; an unknown code is its
+    error, and the cap's note, for a list grown past the cap, names the filter."""
+    tool = "usda_gats_list_countries"
+    payload = await mcp_call(server, tool, {"country_parent_code": "AS"})
+    assert [row["country_code"] for row in payload["data"]] == [
+        "AS",
+        "A2",
+        "CK",
+        "HM",
+        "KT",
+        "NF",
+    ]
+    assert payload["meta"]["request"] == {"country_parent_code": "AS"}
+    with pytest.raises(AssertionError, match="error: UnknownCode: 'ZZ' is not a country_parent"):
+        await mcp_call(server, tool, {"country_parent_code": "ZZ"})
+    note = tasks.MCP_CAPS["list_countries"].note
+    assert note is not None
+    assert "country_parent_code" in note
+    assert not respx_mock.calls
+
+
 def test_list_countries_search_matches_code_name_iso_and_genc(
     respx_mock: respx.MockRouter,
 ) -> None:

@@ -511,18 +511,35 @@ def test_each_request_goes_once_through_a_client_without_a_key(
     )
 
 
-def test_a_redirect_is_not_followed_nor_kept_and_stops_the_run(
-    respx_mock: respx.MockRouter, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    ("location", "named"),
+    [
+        (
+            [("location", "/moved?to=there&from=here")],
+            "its Location named https://api.census.gov/moved, a query of 2 parameters not shown",
+        ),
+        ([], "it named no Location"),
+    ],
+    ids=["relative-location-with-a-query", "no-location"],
+)
+def test_a_redirect_is_not_followed_nor_kept_and_stops_the_run_naming_where_it_pointed(
+    respx_mock: respx.MockRouter,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    location: list[tuple[str, str]],
+    named: str,
 ) -> None:
-    """Core's ``send_once`` refuses a 3xx after its one request: the run names it, keeps
-    nothing of it and stops.
+    """Core's ``send_once`` refuses a 3xx after its one request: the run names it and where
+    it pointed, by the scheme, host and path of its ``Location``, keeps nothing of it and
+    stops.
 
-    NOT RECORDED: GATS's recorded 404 of month 13 served at 301 with a ``Location``, a form
-    the Census API was not seen to send (conventions §10, kind 4).
+    NOT RECORDED: GATS's recorded 404 of month 13 served at 302 with or without a
+    ``Location``; the Census API answered a data request with a 302 whose ``Location`` was
+    not seen (conventions §10, kind 4).
     """
-    headers = [*MONTH_13.headers, ("location", f"{URLS[0]}?moved")]
+    headers = [*MONTH_13.headers, *location]
     route = respx_mock.get(url__startswith="https://api.census.gov/").mock(
-        return_value=httpx.Response(301, headers=headers, content=MONTH_13.content)
+        return_value=httpx.Response(302, headers=headers, content=MONTH_13.content)
     )
     assert probe.main(["--keep", str(tmp_path)]) == 1
     assert [str(call.request.url) for call in route.calls] == URLS[:1], "not followed"
@@ -532,4 +549,5 @@ def test_a_redirect_is_not_followed_nor_kept_and_stops_the_run(
     assert last.startswith(
         f"stopped with 1 of 5 requests sent: {URLS[0]}: not followed and not kept, "
     )
-    assert "301" in last
+    assert "HTTP 302 Found" in last
+    assert last.endswith(f"; {named}")

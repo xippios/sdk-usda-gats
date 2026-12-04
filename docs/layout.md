@@ -35,7 +35,8 @@ scripts/
                    international trade API, each sent once: the variable lists of its exports
                    and imports by HS code, then the HS10 exports to China and to Iceland and
                    the imports from China of August 2026; it keeps every answer but a
-                   redirect's, stops at a refusal, records no fixture and sets the figures
+                   redirect's, which it names with where it pointed, stops at a refusal or a
+                   redirect, records no fixture and sets the figures
                    beside GATS's recorded records of the same month
   record_partner_codes.py  one run of 8 requests with the key, each recorded once by core's
                    record through the package's client: Y1 through the imports, the re-exports

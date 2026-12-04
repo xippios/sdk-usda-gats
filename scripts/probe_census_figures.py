@@ -30,7 +30,8 @@ the UTC time it came; the comparison is printed and written to ``comparison.txt`
 answer, HTTP 204 or a table without rows, is a result: it is kept and stated, and the run goes
 on. A refusal, any other status than 200 and 204, is kept and stated, and the run stops. A
 redirect is not followed and not kept: ``send_once`` refuses it after its request, and the
-run stops naming it. The run also stops at a variable a list lacks, at an answer it cannot
+run stops naming it and where it pointed, the scheme, host and path of its ``Location``, its
+query counted and not shown. The run also stops at a variable a list lacks, at an answer it cannot
 read, at a request that fails in transit and at the limit, and is not sent again: a folder
 that holds a manifest is refused. ``--compare DIR`` sends nothing and sets the answers kept in
 DIR beside the recordings again. Run from the repository root::
@@ -316,17 +317,72 @@ def say(line: str) -> None:
     print(line, flush=True)  # noqa: T201
 
 
-def built() -> AsyncClient:
-    """A client named as this package's is, holding no key, at the pace of ``PACE``."""
-    config = ClientConfig(source=SOURCE, version=__version__, base_url=CENSUS, rate_limit=PACE)
+class Seen:
+    """The last answer a client observed, its ``ClientConfig.observe``.
+
+    Core's ``send_once`` refuses a redirect by its status and names no header's value
+    (sdk-core ADR-0066, decision 4), so the run reads its ``Location`` here.
+
+    Attributes:
+        last: The last answer observed, or ``None`` before the first.
+    """
+
+    def __init__(self) -> None:
+        self.last: httpx.Response | None = None
+
+    def __call__(self, response: httpx.Response) -> None:
+        """Keep the answer as the last observed."""
+        self.last = response
+
+    def redirected(self) -> bool:
+        """Whether the last answer observed is a redirect, a 3xx."""
+        return self.last is not None and self.last.is_redirect
+
+    def pointed(self) -> str:
+        """Where the last answer pointed, in words.
+
+        Its ``Location`` resolved against the request's URL, named by its scheme, host and
+        path, the query counted and not shown.
+        """
+        answer = self.last
+        location = None if answer is None else answer.headers.get("location")
+        if answer is None or location is None:
+            return "it named no Location"
+        target = answer.request.url.join(location)
+        named = f"its Location named {target.copy_with(query=None, fragment=None)}"
+        count = len(target.params.multi_items())
+        if count:
+            named += f", a query of {count} parameter{'s' if count > 1 else ''} not shown"
+        return named
+
+
+def built(seen: Seen) -> AsyncClient:
+    """A client named as this package's is, holding no key, at the pace of ``PACE``.
+
+    Every answer it observes is kept in ``seen``.
+    """
+    config = ClientConfig(
+        source=SOURCE, version=__version__, base_url=CENSUS, rate_limit=PACE, observe=seen
+    )
     return AsyncClient(config)
 
 
-def sender(client: AsyncClient) -> Send:
-    """Send a request once by core's ``send_once`` through ``client``, without a key."""
+def sender() -> Send:
+    """Send a request once by core's ``send_once`` through a client of ``built``, without a key.
+
+    A redirect's refusal names where it pointed.
+    """
+    seen = Seen()
+    client = built(seen)
 
     def send(request: Request) -> httpx.Response:
-        return send_once(client, request.path, params=dict(request.params), auth=None)
+        seen.last = None
+        try:
+            return send_once(client, request.path, params=dict(request.params), auth=None)
+        except ValueError as refused:
+            if not seen.redirected():
+                raise
+            raise ValueError(f"{refused}; {seen.pointed()}") from None
 
     return send
 
@@ -638,7 +694,7 @@ def main(argv: Sequence[str] | None = None, send: Send | None = None) -> int:
         f"sending at most {LIMIT} requests without a key to api.census.gov, each once: "
         f"{LIMIT} attempts at most"
     )
-    run = Run(args.keep, send if send is not None else sender(built()))
+    run = Run(args.keep, send if send is not None else sender())
     try:
         run.whole()
     except (Stop, XippiosError) as error:

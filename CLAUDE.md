@@ -37,13 +37,18 @@ holds what the package does with it; `_client.classify` maps nothing of GATS's o
   ADR-0061, decision 5; https://github.com/xippios/sdk-usda-esr/issues/60, part 1):
   `get_census_exports("CH", 2026, 8, hs10_code="02")`, `get_census_export_series("IC",
   start_year=2026, start_month=7, end_year=2026, end_month=8)`, `get_un_exports("IC", 2019,
-  partner_country_code="US")`, `get_census_release_dates("X", statistical_year_month="2026")`
-  and `list_countries(region_code="R05")`.
+  partner_country_code="US")`, `get_census_release_dates("X", statistical_year_month="2026")`,
+  `get_census_release_dates("X", since="2026-09-03T08:00:00")`,
+  `list_countries(region_code="R05")` and `list_countries(country_parent_code="AS")`.
 - No GATS operation takes a filter, so every filter selects records after the one request,
   named after upstream's field that it reads (sdk-core ADR-0061, decision 2):
-  `partner_country_code` reads `partnerCountryCode` and `statistical_year` `statisticalYear`,
-  each exactly, `statistical_year_month` is a prefix of `statisticalYearMonth`'s six digits,
-  one year or one month, and `hs10_code` and `hs6_code` a prefix of the code. Two filters
+  `partner_country_code` reads `partnerCountryCode`, `statistical_year` `statisticalYear` and
+  `country_parent_code` `countryParentCode`, each exactly, `statistical_year_month` is a
+  prefix of `statisticalYearMonth`'s six digits, one year or one month, `hs10_code` and
+  `hs6_code` a prefix of the code, and `since` keeps the months whose `releaseTimeStamp` is
+  strictly later than the vintage it takes back, by core's `newer_than` with
+  `params.validate_since`, which refuses a time with a zone, or a text that is no ISO date
+  and time, before the request (conventions §4; sdk-core ADR-0061, decision 4). Two filters
   refuse a value that no record carries rather than answer an empty list: a `region_code`
   that the packaged regions list lacks, before any request, and a `product_type` that no
   record of the HS10 list carries, once the list is read, naming the four it carries
@@ -56,10 +61,15 @@ holds what the package does with it; `_client.classify` maps nothing of GATS's o
   naming the closest codes, an ISO or GENC code leading to GATS's code first), and every
   refusal before a request says `Nothing was sent.` A month 0 or 13 and a year that is no
   number, which GATS answers with an empty 404, never reach it.
-- A parent code passes for every month, since the two parents recorded answered the Census
-  exports for their children (the other flows are
-  https://github.com/xippios/sdk-usda-gats/issues/25), and so do the region codes `01` to
-  `18`, for which the package assumes no member list. A discontinued
+- A parent code passes for every month, and so do the region codes `01` to `18`, for which
+  the package assumes no member list. A parent answers under its own code, as recorded for
+  August 2026: `Y1` through the exports, the imports, the re-exports and the customs-district
+  imports, and `AS` with the exports of its child `A2`, while `CK`, `KT` and `NF` answered
+  none and `HM` was not recorded, so no recording shows whether a parent's records are the
+  sum of its children's; the region codes `01`, `05`, `13`, `16` and `18` answered the
+  exports with the empty list (`docs/upstream/OBSERVED.md`, "A parent code answers under its
+  own code" and "The region codes answer the empty list";
+  https://github.com/xippios/sdk-usda-gats/issues/25). A discontinued
   code that is no other code's parent holds no trade after its `discontinuedOn`: every Census
   task answers such a month with the empty list and `params.leaf_note`, sending no request,
   the note keeping every word of the refusal it replaced, and a series passes the months over
@@ -87,7 +97,18 @@ holds what the package does with it; `_client.classify` maps nothing of GATS's o
   or reporter-year in its list as upstream states it, the series' the newest among its
   months, and `meta.published_at` that time parsed, naive, with `meta.published_at_naive`
   set (sdk-core ADR-0041, decision 2): a release list records each month's latest release
-  alone, so the vintage names the release that last revised the figures.
+  alone, so the vintage names the release that last revised the figures. That of
+  `get_census_release_dates` is the newest `releaseTimeStamp` of the whole list, filtered or
+  not, the text that `since` takes back, and `meta.published_at` that time, naive, while
+  `get_un_release_dates` leaves both empty and takes no `since`, since the list of a frozen
+  feed is no single release (sdk-core ADR-0041, decision 10).
+- Which unit field goes with each quantity and the currency of each value are not settled:
+  the descriptions, the record docstrings and the README keep their words on both, and the 19
+  tests of `tests/test_texts.py` that ask for them stay strictly marked to fail until the
+  comparison with the Census Bureau's figures stands, which waits for a Census key, since the
+  Census API redirects a data request without one (`docs/upstream/OBSERVED.md`, "No Census
+  figure says which unit or currency a record's figures carry";
+  https://github.com/xippios/sdk-usda-gats/issues/26).
 - Over MCP the three Census month tools without a district and the four tools whose answer a
   packaged list or the cache holds take a paged cap, the series keep their newest rows, and
   the three customs-district tools and the UN Trade data tools stay unpaged, since no list
@@ -113,7 +134,14 @@ python3 -I scripts/adr_index.py --check   # the index matches the records in doc
 uv run pytest -m live --tb=short --assert=plain   # needs XIPPIOS_LIVE_TESTS=1, DATA_GOV_API_KEY
 
 uv run xippios-usda-gats-mcp   # stdio; add --http for streamable HTTP
+
+uv run python scripts/record_partner_codes.py   # 8 keyed requests, each recorded once
+uv run python scripts/probe_census_figures.py --keep <folder>   # at most 5, without a key
 ```
+
+Neither script sends a run again: the recorder refuses a recording that stands, and the
+probe a folder that holds a run, whose answers `--compare <folder>` sets beside the
+recordings again without a request.
 
 `.github/workflows/live.yml` runs the live tests nightly at 02:57 UTC, a time derived from
 the slug so that sources sharing a key never start together, and on demand; a pull request never runs them.
@@ -121,7 +149,12 @@ Only its `uv run pytest -m live --tb=short --assert=plain` step sees the key, fr
 Every live run takes `--tb=short --assert=plain`, since the log of `live.yml` is public:
 the first keeps a failing test's frame arguments out of it, a raw upstream payload among
 them, and the second the values a failed `assert` compares. A live test asserts on shapes
-and counts, never on a raw payload.
+and counts, never on a raw payload. The Census tests ask for the newest month of their
+flow's release list, so a month just released is asked for the night after, and three tests
+send through the `api/` wrappers the requests that the argument checks rest on. The
+docstring of `tests/test_live.py` says what a run sends, 26 requests where the client's
+cache answers the repeated reads, and core's plugin prints the count at its end as
+`requests sent by the live run: <n>`.
 
 ## Template updates
 

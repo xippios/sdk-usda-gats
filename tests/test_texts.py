@@ -31,6 +31,7 @@ from xippios.usda.gats.models import (
 
 ROOT = Path(__file__).resolve().parents[1]
 README = ROOT / "README.md"
+CLAUDE = ROOT / "CLAUDE.md"
 FIXTURES = ROOT / "tests" / "fixtures"
 REPORTS = ROOT / "docs" / "reports"
 OBSERVED = ROOT / "docs" / "upstream" / "OBSERVED.md"
@@ -90,7 +91,12 @@ RECORDINGS = [
 ]
 """The recordings of the parent and region codes, under ``tests/fixtures/``."""
 
-AGGREGATES = ("aggregate of its children", "answers for its children", "answer for its children")
+AGGREGATES = (
+    "aggregate of its children",
+    "answers for its children",
+    "answer for its children",
+    "for their children",
+)
 """How a text took a parent for the sum of its children, which no recording shows."""
 
 ALIKE = re.compile(r"sum of (?:the|its) children(?:'s)?(?! recorded)[^.;]*\balike\b")
@@ -211,10 +217,12 @@ def test_the_observed_notes_name_each_probe() -> None:
 
 def test_no_text_takes_a_parent_for_the_sum_of_its_children() -> None:
     """No recording shows a parent answering the sum of its children, so no docstring, the
-    README nor a note says so; each flow's answer is stated as recorded
-    (https://github.com/xippios/sdk-usda-gats/issues/25)."""
+    README, ``CLAUDE.md`` nor a note says so; each flow's answer is stated as recorded
+    (https://github.com/xippios/sdk-usda-gats/issues/25,
+    https://github.com/xippios/sdk-usda-gats/issues/89)."""
     texts = {path: path.read_text(encoding="utf-8") for path in SOURCES.glob("*.py")}
     texts[README] = README.read_text(encoding="utf-8")
+    texts[CLAUDE] = CLAUDE.read_text(encoding="utf-8")
     texts[OBSERVED] = OBSERVED.read_text(encoding="utf-8")
     said = {
         f"{path.relative_to(ROOT)}: {phrase}"
@@ -236,7 +244,7 @@ def test_no_text_sets_a_sum_over_a_child_not_recorded_beside_an_answer() -> None
         if code != "AS" and not (FIXTURES / "get_census_exports" / f"{code}_2026_8.json").exists()
     ]
     assert unrecorded == ["HM"]
-    paths = [*SOURCES.glob("*.py"), README, OBSERVED, *REPORTS.glob("*.md")]
+    paths = [*SOURCES.glob("*.py"), README, CLAUDE, OBSERVED, *REPORTS.glob("*.md")]
     said = {
         f"{path.relative_to(ROOT)}: {match}"
         for path in paths

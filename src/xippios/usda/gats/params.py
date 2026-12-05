@@ -237,19 +237,22 @@ def validate_country_code(
 
     The membership check of every code a task takes from that list: the Census
     ``partner_code`` (``validate_partner_code``), the UN Trade ``reporter_code``
-    (``validate_reporter_code``) and the UN Trade ``partner_country_code`` filter. Every
-    listed code passes, the 26 with a ``discontinuedOn`` month included; only the Census
-    tasks read that month too, for the 7 of them that are no other code's parent, and answer
-    a month after it with the empty list (``leaf_last_month``).
+    (``validate_reporter_code``), the UN Trade ``partner_country_code`` filter and the
+    ``country_parent_code`` filter of ``list_countries``. Every listed code passes, the 26
+    with a ``discontinuedOn`` month included; only the Census tasks read that month too, for
+    the 7 of them that are no other code's parent, and answer a month after it with the empty
+    list (``leaf_last_month``).
 
     Args:
         code: Two characters, as ``GATSData_GetCountries`` lists them, e.g. ``"CH"``
             (China), ``"IC"`` (Iceland), ``"01"`` (Caribbean,nes), ``"AS"`` (Australia,
             discontinued 198712).
         param: The parameter the code was given as, for the messages, e.g.
-            ``"partner_code"``, ``"reporter_code"``, ``"partner_country_code"``.
+            ``"partner_code"``, ``"reporter_code"``, ``"partner_country_code"``,
+            ``"country_parent_code"``.
         reason: Why an unknown code is refused, the end of ``UnknownCode``'s message,
-            e.g. ``errors.PARTNER_REASON``, ``errors.REPORTER_REASON``.
+            e.g. ``errors.PARTNER_REASON``, ``errors.REPORTER_REASON``,
+            ``errors.PARENT_REASON``.
         reporters: The codes a UN Trade release list holds as reporters, e.g.
             ``{"AS", "F1", "IC"}``: among the codes an ISO or GENC code leads to, those
             it holds are named first. ``None`` (the default) keeps the countries list's

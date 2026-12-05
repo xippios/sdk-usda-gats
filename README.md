@@ -171,8 +171,8 @@ month's than the end month's (2025-12 to 2026-02 gives December's revised
 
 **Pacing.** A series spends one keyed request per month, plus the release list unless
 the client's cache holds it, and sends them one after another at the client's pace of
-one request per second, never at once: 60 months take about a minute and 60 of the
-key's 1,000 requests per hour. A quota spent partway raises `RateLimitError`, naming the
+one request per second, never at once: 60 months take about a minute and up to 61 of
+the key's 1,000 requests per hour. A quota spent partway raises `RateLimitError`, naming the
 months answered before it, and none of the months is returned.
 
 ## UN Trade data

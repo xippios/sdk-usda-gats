@@ -309,9 +309,10 @@ SERIES = Ceiling(
 """The most months one Census series call spans, core's one ``Ceiling`` (sdk-core ADR-0054).
 
 60 months, five years, in Python and over HTTP, a self-imposed bound: one data request per
-month at the client's pace of one request per second, so the longest series takes about a
-minute and spends 60 of api.data.gov's 1,000 requests per hour for the key. The MCP server
-starts with 24, two years and about 24 seconds for one tool call, and its
+month and the release list unless the client keeps it, at the client's pace of one request
+per second, so the longest series takes about a minute and spends up to 61 of
+api.data.gov's 1,000 requests per hour for the key. The MCP server starts with 24, two
+years, up to 25 requests and about 25 seconds for one tool call, and its
 ``--series-months`` sets another from 1 to 60 through the tool set's hooks,
 ``mcp_add_options`` and ``mcp_apply_options``. The ceiling in force, ``SERIES.value``, is
 the process's: a Python or HTTP call made in the MCP server's process meets the MCP

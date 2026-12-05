@@ -4,6 +4,55 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/) (pre-1.0: breaking changes bump the minor).
 
+## [0.4.1] - 2026-12-05
+
+### Added
+
+- `list_countries` takes `country_parent_code`, named after GATS's `countryParentCode`, which
+  keeps a parent and its children from the packaged list: `"AS"` gives AS, A2, CK, HM, KT and
+  NF, and a child such as `"A2"` gives none. A code the packaged countries list lacks raises
+  `UnknownCode` naming the closest, before anything is read. (sdk-core ADR-0061,
+  https://github.com/xippios/sdk-usda-gats/issues/38)
+- `get_census_release_dates` takes `since`, the `meta.vintage` of an earlier call, and keeps
+  the months released strictly later after the one request:
+  `get_census_release_dates("X", since="2026-09-03T08:00:00")` is August 2026 alone as
+  recorded. A `since` with a time zone, or one that is no ISO date and time, raises
+  `InvalidRequestError` before the request, and the MCP tool's cap note names the filter.
+  (sdk-core ADR-0052, https://github.com/xippios/sdk-usda-gats/issues/43)
+
+### Changed
+
+- A caller sees no change. The nightly live run asks for the newest month of each Census
+  flow's release list, where it asked for August 2026, calls both release-date tasks with
+  `"M"` too and passes `customs_district_id`, `partner_country_code` and `product_type` once
+  each, answered from the client's cache. It sends through the `api/` wrappers the three
+  requests that the argument checks rest on, an unknown partner, month 13 and an unknown
+  reporter: 26 requests, where it sent 23.
+  (https://github.com/xippios/sdk-usda-gats/issues/30)
+- The README and the partner check's docstring state what a parent and a region code answer
+  in each Census flow as recorded for August 2026, in place of taking a parent for the sum
+  of its children: `Y1` answers the imports, the re-exports and the customs-district imports
+  under its own code, and `CK`, `KT`, `05`, `13` and `16` answer the exports with an empty
+  list, which no call refuses. (https://github.com/xippios/sdk-usda-gats/issues/25)
+- `get_census_release_dates` sets `meta.vintage` to the newest release time of the whole list
+  as GATS prints it, `"2026-10-06T08:00:00"` for both lists as recorded, and
+  `meta.published_at` to that time, naive and flagged, filtered or not, where both stayed
+  empty. A caller passes it as `since` on the next call, while `get_un_release_dates` keeps
+  both empty, its feed being frozen. (https://github.com/xippios/sdk-usda-gats/issues/43)
+- The README's `## Scope` says why the XML form that GATS documents is not offered: it carries
+  the records of the JSON answer, which the package reads already, as the maintainer decided
+  on 2026-12-04. (https://github.com/xippios/sdk-usda-gats/issues/64)
+
+### Fixed
+
+- The README's paragraph on `--series-months` counts up to 25 requests for the 24 months the
+  MCP server starts with, the release list among them unless the client keeps it, as the
+  three series tools' descriptions do, where it counted 24, and up to 61 for 60 months. Its
+  Pacing paragraph on the Census series counts up to 61 of the key's 1,000 requests per hour
+  for 60 months too, where it counted 60.
+  (https://github.com/xippios/sdk-usda-gats/issues/83,
+  https://github.com/xippios/sdk-usda-gats/issues/94)
+
 ## [0.4.0] - 2026-11-28
 
 ### Added

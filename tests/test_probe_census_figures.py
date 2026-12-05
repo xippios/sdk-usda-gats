@@ -485,30 +485,26 @@ MONTH_13 = recorded("get_census_exports", "month_13")
 
 
 def test_each_request_goes_once_through_a_client_without_a_key(
-    respx_mock: respx.MockRouter, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    respx_mock: respx.MockRouter, tmp_path: Path
 ) -> None:
     """The default sender: core's ``send_once`` through a client of this package's name that
-    holds no key, one request, no retry of a refusal.
+    holds no key, one request, no retry of a refusal. The test asserts what was sent and
+    nothing else, the one request, its URL, its User-Agent and no key; what the run keeps
+    and states at a refusal is ``test_a_refusal_is_kept_and_stated_and_stops_the_run``'s.
 
     NOT RECORDED at this URL: GATS's recorded 404 of month 13 answers the first variable
-    list, since the test asserts only what was sent and that the run stops at a refusal
-    (conventions §10, kind 3).
+    list, since the test asserts only what was sent (conventions §10, kind 3).
     """
     route = respx_mock.get(url__startswith="https://api.census.gov/").mock(
         return_value=httpx.Response(
             MONTH_13.status, headers=MONTH_13.headers, content=MONTH_13.content
         )
     )
-    assert probe.main(["--keep", str(tmp_path)]) == 1
+    probe.main(["--keep", str(tmp_path)])
     assert [str(call.request.url) for call in route.calls] == URLS[:1]
     (call,) = route.calls
     assert call.request.headers["user-agent"] == GATS_CLIENT
     assert "x-api-key" not in call.request.headers
-    assert [line[:3] for line in manifest(tmp_path)] == [[NAMES[0], URLS[0], "404"]]
-    last = capsys.readouterr().out.splitlines()[-1]
-    assert last == (
-        "stopped with 1 of 5 requests sent: exports-variables.json was refused with HTTP 404, kept"
-    )
 
 
 @pytest.mark.parametrize(

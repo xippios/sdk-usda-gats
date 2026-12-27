@@ -511,6 +511,9 @@ CALL_FORMS = {
     "get_census_export_series": f"({_RANGE})",
     "get_census_import_series": f"({_RANGE})",
     "get_census_reexport_series": f"({_RANGE})",
+    "get_customs_district_export_series": f"({_RANGE}, customs_district_id: int | None = None)",
+    "get_customs_district_import_series": f"({_RANGE}, customs_district_id: int | None = None)",
+    "get_customs_district_reexport_series": f"({_RANGE}, customs_district_id: int | None = None)",
     "get_census_release_dates": (
         f"({_PRODUCT_TYPE}, *, statistical_year_month: str | None = None, since: str | None = None)"
     ),
@@ -545,8 +548,8 @@ https://github.com/xippios/sdk-usda-esr/issues/60, part 1)."""
 def test_a_task_takes_its_identifying_arguments_by_position_and_its_filters_by_keyword(
     name: str,
 ) -> None:
-    """``inspect.signature`` prints the call form of each of the twenty tasks, the sync
-    facade's and its async twin's alike."""
+    """``inspect.signature`` prints the call form of each of the twenty-three tasks,
+    the sync facade's and its async twin's alike."""
     for fn in (getattr(tasks, name), getattr(tasks, f"{name}_async")):
         printed = inspect.signature(fn).replace(return_annotation=inspect.Signature.empty)
         assert str(printed) == CALL_FORMS[name], fn.__name__
@@ -639,14 +642,14 @@ def _schema_texts(schema: object) -> Iterator[str]:
 @pytest.mark.anyio
 async def test_no_tool_text_names_a_path_of_the_repository() -> None:
     """An agent reads a tool's description and the texts of its arguments over MCP, from the
-    installed package, so no text of the twenty tools names a file of the repository that the
-    wheel leaves out (sdk-core conventions §8): ``docs/upstream/OBSERVED.md`` stays the
+    installed package, so no text of the twenty-three tools names a file of the repository that
+    the wheel leaves out (sdk-core conventions §8): ``docs/upstream/OBSERVED.md`` stays the
     maintainers', cited from the module docstring."""
     from mcp.client import Client
 
     async with Client(server) as client:
         listed = (await client.list_tools()).tools
-    assert len(listed) == 20
+    assert len(listed) == 23
     named: dict[str, list[str]] = {}
     for tool in listed:
         texts = [tool.description or "", *_schema_texts(tool.input_schema)]
@@ -947,18 +950,21 @@ OTHER_FLOWS_LIST: list[Callable[..., Any]] = [
     tasks.get_customs_district_exports,
     tasks.get_customs_district_imports,
     tasks.get_customs_district_reexports,
+    tasks.get_customs_district_export_series,
+    tasks.get_customs_district_import_series,
+    tasks.get_customs_district_reexport_series,
     tasks.get_un_reexports,
 ]
-"""The six tasks whose release list is another flow's: the Census and UN Trade re-exports,
-which have none of their own, and the customs-district tasks, whose records the Census
-lists do not name."""
+"""The nine tasks whose release list is another flow's: the Census and UN Trade re-exports,
+which have none of their own, and the customs-district tasks and series, whose records the
+Census lists do not name."""
 
 
 @pytest.mark.parametrize("task", OTHER_FLOWS_LIST, ids=[t.__name__ for t in OTHER_FLOWS_LIST])
 def test_a_task_that_reads_another_flows_list_says_why_its_vintage_is_empty(
     task: Callable[..., Any],
 ) -> None:
-    """Each of the six says in its description, the tool's text, that ``meta.vintage`` and
+    """Each of the nine says in its description, the tool's text, that ``meta.vintage`` and
     ``meta.published_at`` stay empty and that the list it reads states another release
     (sdk-core ADR-0060, decisions 2 and 8)."""
     from xippios.core.mcp.server import _description
@@ -1619,6 +1625,9 @@ def test_the_three_census_month_tools_are_paged(tool: str) -> None:
         "get_census_export_series",
         "get_census_import_series",
         "get_census_reexport_series",
+        "get_customs_district_export_series",
+        "get_customs_district_import_series",
+        "get_customs_district_reexport_series",
     ],
 )
 def test_the_district_tools_and_the_series_stay_unpaged(tool: str) -> None:
@@ -1742,6 +1751,11 @@ SERIES_NOTE = (
     "by hs10_code, a full code or a prefix such as the chapter '03', or ask for fewer "
     "months to see the rest"
 )
+DISTRICT_SERIES_NOTE = (
+    "the rows run month by month, oldest first, and the rows shown are the newest; filter "
+    "by hs10_code, a full code or a prefix such as the chapter '03', or by "
+    "customs_district_id, e.g. 10 (NEW YORK, N.Y.), or ask for fewer months to see the rest"
+)
 RELEASED_2026_07 = "2026-09-03T08:00:00"
 """``releaseTimeStamp`` of ``"202607"`` in both recorded release lists, as upstream wrote it."""
 IC_MONTHS = ("IC_2026_7", "IC_2026_8")
@@ -1749,7 +1763,11 @@ SERIES_TASKS: list[Callable[..., Any]] = [
     tasks.get_census_export_series,
     tasks.get_census_import_series,
     tasks.get_census_reexport_series,
+    tasks.get_customs_district_export_series,
+    tasks.get_customs_district_import_series,
+    tasks.get_customs_district_reexport_series,
 ]
+DISTRICT_SERIES_TASKS = SERIES_TASKS[3:]
 
 
 def _ic_url(path: str, month: int) -> str:
@@ -1928,8 +1946,9 @@ def test_a_one_month_series_answers_what_the_month_task_answers(
     replay_fixture: ReplayFixture,
 ) -> None:
     """A range of one month is the month task's records, endpoint and vintage; only
-    ``meta.request`` differs, by its parameters."""
-    cases: list[tuple[Callable[..., Any], Callable[..., Any], str, str, str, str]] = [
+    ``meta.request`` differs, by its parameters. A case without a release list is a task
+    whose list is another flow's, so it states no vintage."""
+    cases: list[tuple[Callable[..., Any], Callable[..., Any], str, str, str | None, str]] = [
         (
             tasks.get_census_export_series,
             tasks.get_census_exports,
@@ -1951,7 +1970,31 @@ def test_a_one_month_series_answers_what_the_month_task_answers(
             tasks.get_census_reexports,
             "GATSData_GetCensusReExports",
             RE_EXPORTS,
-            EXPORT_RELEASES,
+            None,
+            "IC",
+        ),
+        (
+            tasks.get_customs_district_export_series,
+            tasks.get_customs_district_exports,
+            "GATSData_GetCustomsDistrictsExports",
+            DISTRICT_EXPORTS,
+            None,
+            "IC",
+        ),
+        (
+            tasks.get_customs_district_import_series,
+            tasks.get_customs_district_imports,
+            "GATSData_GetCustomsDistrictsImports",
+            DISTRICT_IMPORTS,
+            None,
+            "IC",
+        ),
+        (
+            tasks.get_customs_district_reexport_series,
+            tasks.get_customs_district_reexports,
+            "GATSData_GetCustomsDistrictsReExports",
+            DISTRICT_RE_EXPORTS,
+            None,
             "IC",
         ),
     ]
@@ -1964,7 +2007,7 @@ def test_a_one_month_series_answers_what_the_month_task_answers(
         assert series.data == month.data
         assert len(series.data) == len(_recorded(fixture, f"{partner}_2026_8"))
         assert series.meta.endpoint == month.meta.endpoint == endpoint
-        if month_task is tasks.get_census_reexports:
+        if release_list is None:
             _no_vintage(series.meta)
             _no_vintage(month.meta)
         else:
@@ -2205,6 +2248,128 @@ def test_a_series_passes_over_a_leafs_months_after_its_last(
     )
 
 
+def test_a_district_series_applies_both_filters_after_the_months_request(
+    replay_fixture: ReplayFixture,
+) -> None:
+    """Fish fillets (``0304``) from Iceland in August 2026: 51 records over every district,
+    13 through New York (district 10), as the month task keeps them. Both filters apply after
+    the month's request, are recorded in ``meta.request`` and are never sent, and the answer
+    names the district asked for."""
+    replay_fixture(IMPORT_RELEASES, "all")
+    data = replay_fixture(DISTRICT_IMPORTS, "IC_2026_8")
+    august: dict[str, Any] = {
+        "start_year": 2026,
+        "start_month": 8,
+        "end_year": 2026,
+        "end_month": 8,
+    }
+    fillets = tasks.get_customs_district_import_series("IC", **august, hs10_code="0304")
+    assert len(fillets.data) == 51
+    both = tasks.get_customs_district_import_series(
+        "IC", **august, hs10_code="0304", customs_district_id=10
+    )
+    assert both.data == [r for r in fillets.data if r.customs_district_id == 10]
+    assert len(both.data) == 13
+    assert both.meta.request == {
+        "partner_code": "IC",
+        **august,
+        "hs10_code": "0304",
+        "customs_district_id": 10,
+    }
+    assert both.meta.names["customs_district_id"] == {"10": "NEW YORK, N.Y."}
+    none = tasks.get_customs_district_import_series("IC", **august, customs_district_id=99)
+    assert none.data == [], "a listed district without imports from Iceland"
+    assert sent_urls(data) == [IC_DISTRICT_IMPORTS_URL], "no filter is sent, the month cached"
+
+
+@pytest.mark.parametrize(
+    "task", DISTRICT_SERIES_TASKS, ids=[t.__name__ for t in DISTRICT_SERIES_TASKS]
+)
+def test_a_district_series_refuses_an_unlisted_district_before_any_request(
+    respx_mock: respx.MockRouter, task: Callable[..., Any]
+) -> None:
+    """An id the packaged districts list lacks is refused as the month task refuses it, naming
+    the nearest listed ids; respx is active with no route mounted."""
+    august: dict[str, Any] = {
+        "start_year": 2026,
+        "start_month": 8,
+        "end_year": 2026,
+        "end_month": 8,
+    }
+    with pytest.raises(UnknownCode) as info:
+        task("IC", **august, customs_district_id=12)
+    assert info.value.param == "customs_district_id"
+    assert info.value.closest[0] == (11, "PHILADELPHIA, PA.")
+    assert "Nothing was sent." in info.value.message
+    with pytest.raises(InvalidRequestError, match="customs_district_id must be an integer"):
+        task("IC", **august, customs_district_id="10")
+    assert respx_mock.calls.call_count == 0
+
+
+@pytest.mark.parametrize(
+    ("task", "release_list", "release_url", "asked", "flow"),
+    [
+        (
+            tasks.get_customs_district_export_series,
+            EXPORT_RELEASES,
+            EXPORT_RELEASES_URL,
+            "customs-district exports",
+            "exports",
+        ),
+        (
+            tasks.get_customs_district_import_series,
+            IMPORT_RELEASES,
+            IMPORT_RELEASES_URL,
+            "customs-district imports",
+            "imports",
+        ),
+        (
+            tasks.get_customs_district_reexport_series,
+            EXPORT_RELEASES,
+            EXPORT_RELEASES_URL,
+            "customs-district re-exports",
+            "exports",
+        ),
+    ],
+    ids=["exports", "imports", "re_exports"],
+)
+def test_a_district_series_refuses_every_month_its_list_lacks(
+    replay_fixture: ReplayFixture,
+    respx_mock: respx.MockRouter,
+    task: Callable[..., Any],
+    release_list: str,
+    release_url: str,
+    asked: str,
+    flow: str,
+) -> None:
+    """The district series read the Census list of their flow, another flow's list, so a range
+    is refused whole at the first month that the list lacks, after its latest, 202608, and
+    before its first, 196701, alike, naming the list read and the assumption, as the re-export
+    series is. No data route is mounted, so a data request would fail."""
+    releases = replay_fixture(release_list, "all")
+    assumed = (
+        f"GATS publishes no release list for {asked}: the package read the {flow} list and "
+        f"assumes that it holds for {asked}. {READ}"
+    )
+    with pytest.raises(NotFoundError) as after:
+        task("IC", start_year=2026, start_month=8, end_year=2026, end_month=10)
+    assert after.value.message.startswith(
+        f"GATS has no Census {asked} for 202609, in the requested range 202608 to 202610: it "
+        f"is not released yet: the latest {flow} month released is 202608"
+    )
+    assert "A series is refused whole, never trimmed to the months released" in after.value.message
+    assert assumed in after.value.message
+    with pytest.raises(NotFoundError) as before:
+        task("IC", start_year=1966, start_month=11, end_year=1967, end_month=2)
+    assert before.value.message.startswith(
+        f"GATS has no Census {asked} for 196611, in the requested range 196611 to 196702: the "
+        f"{flow} data starts at 196701"
+    )
+    assert assumed in before.value.message
+    assert sent_urls(releases) == [release_url]
+    assert respx_mock.calls.call_count == 1, "the release list, then no data request"
+
+
 def test_a_quota_spent_mid_series_returns_none_of_its_months(
     replay_fixture: ReplayFixture,
     respx_mock: respx.MockRouter,
@@ -2357,6 +2522,53 @@ async def test_the_reexport_series_tool_end_to_end(
         )
 
 
+@pytest.mark.anyio
+async def test_the_district_series_tools_name_both_filters_and_a_shorter_range_when_cut(
+    replay_fixture: ReplayFixture,
+) -> None:
+    """Exports to China by district in August 2026 alone, 1,697 rows, over MCP: cut at the
+    default cap to the newest rows, with a note that says so and names ``hs10_code``,
+    ``customs_district_id`` and fewer months, and no ``offset``, since a series sends requests
+    (sdk-core ADR-0038, ADR-0061, decision 9). The three tools carry the one note, and both
+    filters bring the rows asked for back whole."""
+    replay_fixture(EXPORT_RELEASES, "all")
+    data = replay_fixture(DISTRICT_EXPORTS, "CH_2026_8")
+    tool = "usda_gats_get_customs_district_export_series"
+    arguments: dict[str, object] = {
+        "partner_code": "CH",
+        "start_year": 2026,
+        "start_month": 8,
+        "end_year": 2026,
+        "end_month": 8,
+    }
+    payload = await mcp_call(server, tool, arguments)
+    assert payload["note"] == (
+        f"showing rows 1498 to 1697 of 1697 (cap: 200 rows or 65536 bytes); {DISTRICT_SERIES_NOTE}"
+    )
+    recorded = _recorded(DISTRICT_EXPORTS, "CH_2026_8")
+    assert [(row["customs_district_id"], row["hs10_code"]) for row in payload["data"]] == [
+        (r["customsDistrictId"], r["hS10Code"]) for r in recorded[-200:]
+    ], "the newest rows, in upstream order"
+    assert (payload["meta"]["vintage"], payload["meta"]["published_at"]) == (None, None)
+    assert payload["meta"]["request"] == arguments
+    narrowed = await mcp_call(
+        server, tool, {**arguments, "hs10_code": "02", "customs_district_id": 10}
+    )
+    assert "note" not in narrowed
+    assert len(narrowed["data"]) == sum(
+        r["customsDistrictId"] == 10 and str(r["hS10Code"]).startswith("02") for r in recorded
+    )
+    assert data.call_count == 1, "the narrower filters are the cache's answer"
+    for name in (
+        "get_customs_district_export_series",
+        "get_customs_district_import_series",
+        "get_customs_district_reexport_series",
+    ):
+        cap = tasks.MCP_CAPS[name]
+        assert (cap.max_rows, cap.max_bytes, cap.keep) == (200, 65536, "last")
+        assert cap.note == DISTRICT_SERIES_NOTE
+
+
 def test_the_series_over_http(replay_fixture: ReplayFixture, respx_mock: respx.MockRouter) -> None:
     """The router serves a series as a GET route with its six parameters: values are JSON
     numbers, a 61-month range is a 422 problem, an unreleased month a 404."""
@@ -2397,6 +2609,9 @@ SERIES_TOOLS = [
     "usda_gats_get_census_export_series",
     "usda_gats_get_census_import_series",
     "usda_gats_get_census_reexport_series",
+    "usda_gats_get_customs_district_export_series",
+    "usda_gats_get_customs_district_import_series",
+    "usda_gats_get_customs_district_reexport_series",
 ]
 CEILING_REFUSAL = (
     "the series ceiling, --series-months on the MCP server, must be a whole number of "

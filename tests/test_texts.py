@@ -53,11 +53,14 @@ DATA_TASKS = [
     "get_customs_district_exports",
     "get_customs_district_imports",
     "get_customs_district_reexports",
+    "get_customs_district_export_series",
+    "get_customs_district_import_series",
+    "get_customs_district_reexport_series",
     "get_un_exports",
     "get_un_imports",
     "get_un_reexports",
 ]
-"""The twelve data tasks, whose records carry quantities and a value."""
+"""The fifteen data tasks, whose records carry quantities and a value."""
 
 RECORDS = [CensusExport, CensusImport, CustomsDistrictExport, CustomsDistrictImport, UNTradeRecord]
 """The records that carry quantities and a value."""
@@ -129,7 +132,7 @@ def attributes(model: type[UpstreamModel]) -> dict[str, str]:
     return found
 
 
-def test_the_twelve_data_tasks_are_the_tasks_whose_records_carry_figures() -> None:
+def test_the_fifteen_data_tasks_are_the_tasks_whose_records_carry_figures() -> None:
     """Every data task stays under the family check's 1,000 characters, so a word added to
     one replaces another."""
     assert set(DATA_TASKS) <= set(tasks.__all__)

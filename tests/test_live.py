@@ -1,19 +1,20 @@
 """Live smoke tests: skipped unless XIPPIOS_LIVE_TESTS=1 (conventions §10).
 
-Each task that sends a request has a live smoke test, fifteen of the twenty tasks: the six
-Census data tasks, the three series, ``get_census_release_dates``, the three UN Trade data
-tasks, ``get_un_release_dates`` and ``list_commodities``. The Census data tasks ask for
-Iceland (``"IC"``), a listed partner with modest trade, so the nightly run stays light, in
-the newest month of their flow's release list, which ``get_census_release_dates`` reads, so
-that a month just released is asked for the night after: the exports, re-exports and their
-district and series forms take the exports list's newest month, the imports forms the
-imports list's. The export series asks for the three months up to it, the import and
-re-export series for the two. ``vintage`` of the exports and imports tasks and their series
-is a month's release time as upstream writes it, a date and a time without a zone, and the
-re-export and customs-district tasks leave it empty, since the list they read is another
-flow's, as ``get_un_reexports`` does; ``get_census_release_dates`` carries its list's newest
-release as ``vintage``, and ``get_un_release_dates`` none, its feed being frozen. Both
-release-date tasks are called with ``"X"`` and with ``"M"``. The UN Trade tasks ask for the
+Each task that sends a request has a live smoke test, eighteen of the twenty-three tasks:
+the six Census data tasks, the three Census series and the three customs-district series,
+``get_census_release_dates``, the three UN Trade data tasks, ``get_un_release_dates`` and
+``list_commodities``. The Census data tasks ask for Iceland (``"IC"``), a listed partner
+with modest trade, so the nightly run stays light, in the newest month of their flow's
+release list, which ``get_census_release_dates`` reads, so that a month just released is
+asked for the night after: the exports, re-exports and their district and series forms take
+the exports list's newest month, the imports forms the imports list's. The Census export
+series asks for the three months up to it, each other series for the two. ``vintage`` of the
+exports and imports tasks and their Census series is a month's release time as upstream
+writes it, a date and a time without a zone, and the re-export and customs-district tasks
+and series leave it empty, since the list they read is another flow's, as
+``get_un_reexports`` does; ``get_census_release_dates`` carries its list's newest release as
+``vintage``, and ``get_un_release_dates`` none, its feed being frozen. Both release-date
+tasks are called with ``"X"`` and with ``"M"``. The UN Trade tasks ask for the
 reporter-years the fixtures hold, all of statistical year 2019: Iceland's exports of chapter
 03, Sao Tome and Principe's imports, Macau's re-exports, and Iceland's and Sao Tome and
 Principe's years in the two release lists. The UN Trade feed is frozen, its newest release
@@ -29,26 +30,27 @@ argument checks rest on, as ``docs/upstream/OBSERVED.md`` notes them: the unknow
 without trade, month 13 of the Census exports, an empty HTTP 404, and the unknown reporter
 ``ZZ`` of the UN Trade exports, ``[]``. The tasks refuse all three before any request.
 
-The run sends 26 requests where the client's cache answers the repeated reads, the tests
+The run sends 29 requests where the client's cache answers the repeated reads, the tests
 sharing it: the 2 Census release lists, kept for an hour; 7 Census months, the exports,
-imports and re-exports of the newest month and the four earlier months of the series, whose
-newest month the cache holds; the 3 customs-district months, the call with
-``customs_district_id`` answered from the cache; the HS10 list, kept for a day; the 2 UN
-Trade release lists and the 3 reporter-years, kept for a day, which answer
-``get_un_release_dates`` and the call with ``partner_country_code`` too; the 3 requests of
-the wrappers; and the 5 packaged lists. Where every read is answered within core's four
-attempts of a read, at most 104 are sent, four for each request, since core retries a 5xx, a
-429 or a transport failure of month 13 as of any read and its 404 only ends the attempts, and
-where more than the cache's 300 s pass between a month's first read and its next, the newest
-month of each series and the customs-district month of the filter's call are sent again: 30
-requests, at most 120. The cache keeps an answer of HTTP 200 alone, so a read that fails for
-good is sent again by each later test that reads it, while a test stops at its first failed
-read: where every request fails, each of the 27 tests, the 5 comparisons of the packaged
-lists among them, sends four attempts, 108 in all, as ``tests/test_live_count.py`` holds
-offline. An answer over the cache's 16 MiB is not stored, so a test that reads its path
-twice sends it twice; where every answer stays within it, whatever the answers' statuses and
-however long the run, no test sends more than four attempts for each path it reads, 47 paths
-over the 27 tests, so no run sends more than 188.
+imports and re-exports of the newest month and the four earlier months of the Census series,
+whose newest month the cache holds; 6 customs-district months, the exports, imports and
+re-exports of the newest month, which the call with ``customs_district_id`` and the district
+series read from the cache, and of the month before it, which the district series ask for;
+the HS10 list, kept for a day; the 2 UN Trade release lists and the 3 reporter-years, kept
+for a day, which answer ``get_un_release_dates`` and the call with ``partner_country_code``
+too; the 3 requests of the wrappers; and the 5 packaged lists. Where every read is answered
+within core's four attempts of a read, at most 116 are sent, four for each request, since
+core retries a 5xx, a 429 or a transport failure of month 13 as of any read and its 404 only
+ends the attempts, and where more than the cache's 300 s pass between a month's first read
+and its next, the newest month of each series and the customs-district month of the filter's
+call are sent again: 36 requests, at most 144. The cache keeps an answer of HTTP 200 alone,
+so a read that fails for good is sent again by each later test that reads it, while a test
+stops at its first failed read: where every request fails, each of the 30 tests, the 5
+comparisons of the packaged lists among them, sends four attempts, 120 in all, as
+``tests/test_live_count.py`` holds offline. An answer over the cache's 16 MiB is not stored,
+so a test that reads its path twice sends it twice; where every answer stays within it,
+whatever the answers' statuses and however long the run, no test sends more than four
+attempts for each path it reads, 56 paths over the 30 tests, so no run sends more than 224.
 
 The five other list tasks, ``list_regions``, ``list_countries``, ``list_hs6_commodities``,
 ``list_units_of_measure`` and ``list_customs_districts``, answer from the packaged lists and
@@ -324,6 +326,58 @@ async def test_customs_district_id_live(record_property: Callable[[str, object],
     assert result.meta.request["customs_district_id"] == district
     record_property("district", district)
     record_property("records", len(result.data))
+
+
+@pytest.mark.parametrize(
+    ("task", "flow", "endpoint"),
+    [
+        (
+            "get_customs_district_export_series",
+            ProductType.X,
+            "GATSData_GetCustomsDistrictsExports",
+        ),
+        (
+            "get_customs_district_import_series",
+            ProductType.M,
+            "GATSData_GetCustomsDistrictsImports",
+        ),
+        (
+            "get_customs_district_reexport_series",
+            ProductType.X,
+            "GATSData_GetCustomsDistrictsReExports",
+        ),
+    ],
+    ids=["exports", "imports", "re_exports"],
+)
+async def test_customs_district_series_live(
+    task: str,
+    flow: ProductType,
+    endpoint: str,
+    record_property: Callable[[str, object], None],
+) -> None:
+    """The two months up to the newest of the list the task reads: one data call, the newest
+    month and the list from the cache. A month may hold no re-exports, so the re-exports'
+    records may be none."""
+    year, month = await _newest(flow)
+    start_year, start_month = _before(year, month, 1)
+    result = await getattr(tasks, f"{task}_async")(
+        PARTNER, start_year=start_year, start_month=start_month, end_year=year, end_month=month
+    )
+    if task != "get_customs_district_reexport_series":
+        assert result.data
+    dates = [r.date for r in result.data]
+    assert dates == sorted(dates), "month order, oldest first"
+    assert {(r.country_code, r.date) for r in result.data} <= {
+        (PARTNER, _month(start_year, start_month)),
+        (PARTNER, _month(year, month)),
+    }
+    districts = {r.customs_district_id for r in result.data}
+    assert districts <= _districts(), "every district is packaged"
+    assert result.meta.endpoint == endpoint
+    _no_vintage(result.meta)
+    record_property("records", len(result.data))
+    record_property("months", sorted(set(dates)))
+    record_property("districts", sorted(districts))
 
 
 async def test_list_commodities_live(record_property: Callable[[str, object], None]) -> None:

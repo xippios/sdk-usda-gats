@@ -1911,6 +1911,82 @@ def test_census_series_tasks(
     assert result.meta.total is None
 
 
+@pytest.mark.parametrize(
+    ("task", "endpoint", "fixture", "release_list", "path", "counts"),
+    [
+        (
+            tasks.get_customs_district_export_series,
+            "GATSData_GetCustomsDistrictsExports",
+            DISTRICT_EXPORTS,
+            EXPORT_RELEASES,
+            "customsDistrictExports",
+            (123, 107),
+        ),
+        (
+            tasks.get_customs_district_import_series,
+            "GATSData_GetCustomsDistrictsImports",
+            DISTRICT_IMPORTS,
+            IMPORT_RELEASES,
+            "customsDistrictImports",
+            (133, 123),
+        ),
+        (
+            tasks.get_customs_district_reexport_series,
+            "GATSData_GetCustomsDistrictsReExports",
+            DISTRICT_RE_EXPORTS,
+            EXPORT_RELEASES,
+            "customsDistrictReExports",
+            (19, 13),
+        ),
+    ],
+    ids=["exports", "imports", "re_exports"],
+)
+def test_customs_district_series_tasks(
+    replay_fixture: ReplayFixture,
+    respx_mock: respx.MockRouter,
+    task: Callable[..., Any],
+    endpoint: str,
+    fixture: str,
+    release_list: str,
+    path: str,
+    counts: tuple[int, int],
+) -> None:
+    """Iceland by US customs district over July and August 2026: the release list once, then
+    one request per month, oldest first, and every record of both months with its month and its
+    district, in month order and upstream order within a month. ``customs_district_id``
+    keeps both months' records of its district and sends nothing. Only the list the flow
+    checks is mounted, another flow's, so the series takes no vintage from it."""
+    releases = replay_fixture(release_list, "all")
+    data = _replay_months(respx_mock, fixture, *IC_MONTHS)
+    result = task("IC", start_year=2026, start_month=7, end_year=2026, end_month=8)
+    july, august = counts
+    assert [r.date for r in result.data] == ["202607"] * july + ["202608"] * august
+    assert [(r.date, r.customs_district_id, r.hs10_code) for r in result.data] == [
+        (r["date"], r["customsDistrictId"], r["hS10Code"])
+        for case in IC_MONTHS
+        for r in _recorded(fixture, case)
+    ]
+    new_york = task(
+        "IC", start_year=2026, start_month=7, end_year=2026, end_month=8, customs_district_id=10
+    )
+    assert new_york.data == [r for r in result.data if r.customs_district_id == 10]
+    assert {r.date for r in new_york.data} == {"202607", "202608"}
+    assert sent_urls(data) == [_ic_url(path, 7), _ic_url(path, 8)], "oldest month first"
+    assert releases.call_count == 1
+    assert result.meta.endpoint == endpoint
+    assert result.meta.request == {
+        "partner_code": "IC",
+        "start_year": 2026,
+        "start_month": 7,
+        "end_year": 2026,
+        "end_month": 8,
+    }
+    assert set(result.meta.names["customs_district_id"]) == {
+        str(r.customs_district_id) for r in result.data
+    }
+    _no_vintage(result.meta)
+
+
 def test_hs10_code_filters_every_month_of_a_series(
     replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
 ) -> None:
@@ -2248,38 +2324,39 @@ def test_a_series_passes_over_a_leafs_months_after_its_last(
     )
 
 
-def test_a_district_series_applies_both_filters_after_the_months_request(
-    replay_fixture: ReplayFixture,
+def test_a_district_series_applies_both_filters_after_each_months_request(
+    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
 ) -> None:
-    """Fish fillets (``0304``) from Iceland in August 2026: 51 records over every district,
-    13 through New York (district 10), as the month task keeps them. Both filters apply after
-    the month's request, are recorded in ``meta.request`` and are never sent, and the answer
-    names the district asked for."""
+    """Fish fillets (``0304``) from Iceland over July and August 2026: 56 and 51 records
+    over every district, 13 and 13 through New York (district 10). Both filters apply to
+    each month after its request, are recorded in ``meta.request`` and are never sent, and the
+    answer names the district asked for."""
     replay_fixture(IMPORT_RELEASES, "all")
-    data = replay_fixture(DISTRICT_IMPORTS, "IC_2026_8")
-    august: dict[str, Any] = {
+    data = _replay_months(respx_mock, DISTRICT_IMPORTS, *IC_MONTHS)
+    summer: dict[str, Any] = {
         "start_year": 2026,
-        "start_month": 8,
+        "start_month": 7,
         "end_year": 2026,
         "end_month": 8,
     }
-    fillets = tasks.get_customs_district_import_series("IC", **august, hs10_code="0304")
-    assert len(fillets.data) == 51
+    fillets = tasks.get_customs_district_import_series("IC", **summer, hs10_code="0304")
+    assert Counter(r.date for r in fillets.data) == {"202607": 56, "202608": 51}
     both = tasks.get_customs_district_import_series(
-        "IC", **august, hs10_code="0304", customs_district_id=10
+        "IC", **summer, hs10_code="0304", customs_district_id=10
     )
     assert both.data == [r for r in fillets.data if r.customs_district_id == 10]
-    assert len(both.data) == 13
+    assert Counter(r.date for r in both.data) == {"202607": 13, "202608": 13}
     assert both.meta.request == {
         "partner_code": "IC",
-        **august,
+        **summer,
         "hs10_code": "0304",
         "customs_district_id": 10,
     }
     assert both.meta.names["customs_district_id"] == {"10": "NEW YORK, N.Y."}
-    none = tasks.get_customs_district_import_series("IC", **august, customs_district_id=99)
+    none = tasks.get_customs_district_import_series("IC", **summer, customs_district_id=99)
     assert none.data == [], "a listed district without imports from Iceland"
-    assert sent_urls(data) == [IC_DISTRICT_IMPORTS_URL], "no filter is sent, the month cached"
+    path = "customsDistrictImports"
+    assert sent_urls(data) == [_ic_url(path, 7), _ic_url(path, 8)], "no filter sent, months cached"
 
 
 @pytest.mark.parametrize(

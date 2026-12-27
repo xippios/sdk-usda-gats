@@ -43,6 +43,8 @@ scripts/
                    and the customs-district imports, CK, KT, 05, 13 and 16 through the exports
                    of August 2026; it records an empty answer and stops at a refusal
 tests/
+  conftest.py      also over_rate_limit, the gateway's 429 that no GATS recording holds, built
+                   once for the tests of test_client.py and test_tasks.py that serve it
   test_api.py      replay tests for the endpoint wrappers
   test_client.py   the client's wiring, the gateway's policy on a 429 through the client, and
                    the cache's paths and lifetimes

@@ -2205,26 +2205,10 @@ def test_a_series_passes_over_a_leafs_months_after_its_last(
     )
 
 
-OVER_RATE_LIMIT = {
-    "error": {
-        "code": "OVER_RATE_LIMIT",
-        "message": (
-            "You have exceeded your rate limit. Try again later or contact us for "
-            "assistance: https://api.fas.usda.gov:443"
-        ),
-    }
-}
-"""NOT RECORDED here: the body of the 429 that sdk-usda-psd recorded behind the same gateway
-(its ``tests/fixtures/get_commodities/over_rate_limit.json``, 2026-10-23), served in memory
-at a GATS path, since the gateway answers a spent quota alike on every path behind it, as
-``test_client.py`` serves it (conventions §10, kind 3)."""
-SPENT = {"Retry-After": "3151", "x-ratelimit-limit": "1000", "x-ratelimit-remaining": "0"}
-"""NOT RECORDED here: three quota headers of sdk-usda-psd's recorded 429, served with its body
-at a GATS path (conventions §10, kind 3)."""
-
-
 def test_a_quota_spent_mid_series_returns_none_of_its_months(
-    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+    replay_fixture: ReplayFixture,
+    respx_mock: respx.MockRouter,
+    over_rate_limit: httpx.Response,
 ) -> None:
     """Iceland's exports over July and August 2026: July answers as recorded, August with
     a 429, and the series raises ``RateLimitError`` with the gateway's wait and returns
@@ -2238,9 +2222,7 @@ def test_a_quota_spent_mid_series_returns_none_of_its_months(
     which it turns off."""
     releases = replay_fixture(EXPORT_RELEASES, "all")
     july = _replay_months(respx_mock, EXPORTS, "IC_2026_7")
-    august = respx_mock.get(_ic_url("censusExports", 8)).mock(
-        return_value=httpx.Response(429, json=OVER_RATE_LIMIT, headers=SPENT)
-    )
+    august = respx_mock.get(_ic_url("censusExports", 8)).mock(return_value=over_rate_limit)
     with pytest.raises(RateLimitError) as info:
         tasks.get_census_export_series(
             "IC", start_year=2026, start_month=7, end_year=2026, end_month=8
@@ -3123,25 +3105,9 @@ def test_un_release_dates_rank_a_shared_iso_code_and_the_census_tasks_do_not(
     assert respx_mock.calls.call_count == 1, "only the UN exports list, once"
 
 
-OVER_RATE_LIMIT = {
-    "error": {
-        "code": "OVER_RATE_LIMIT",
-        "message": (
-            "You have exceeded your rate limit. Try again later or contact us for "
-            "assistance: https://api.fas.usda.gov:443"
-        ),
-    }
-}
-"""NOT RECORDED here: the body of the 429 that sdk-usda-psd recorded behind the same gateway,
-served in memory at a GATS path, since the gateway answers a spent quota alike on every path
-behind it (conventions §10, kind 3)."""
-SPENT = {"Retry-After": "3151", "x-ratelimit-limit": "1000", "x-ratelimit-remaining": "0"}
-"""NOT RECORDED here: three quota headers of sdk-usda-psd's recorded 429, served with its body
-at a GATS path (conventions §10, kind 3)."""
-
-
 def test_a_shared_iso_code_is_refused_unranked_when_the_list_cannot_be_read(
     respx_mock: respx.MockRouter,
+    over_rate_limit: httpx.Response,
 ) -> None:
     """NOT RECORDED here (conventions §10, kind 3): psd's recorded 429, its body and three
     quota headers, served in memory on the UN exports list behind the same gateway, which
@@ -3149,9 +3115,7 @@ def test_a_shared_iso_code_is_refused_unranked_when_the_list_cannot_be_read(
     a failed read gives way to the refusal the first check made: ``UnknownCode`` naming the
     countries list's order, the current ``A2`` first, never the list's ``RateLimitError``;
     nothing goes to the data path."""
-    releases = respx_mock.get(UN_EXPORT_RELEASES_URL).mock(
-        return_value=httpx.Response(429, json=OVER_RATE_LIMIT, headers=SPENT)
-    )
+    releases = respx_mock.get(UN_EXPORT_RELEASES_URL).mock(return_value=over_rate_limit)
     data = respx_mock.get(f"{BASE_URL}/api/gats/UNTradeExports/reporterCode/AUS/year/2019")
     with pytest.raises(UnknownCode) as info:
         tasks.get_un_exports("AUS", 2019)

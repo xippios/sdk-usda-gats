@@ -4,8 +4,9 @@ Recorded answers come from ``tests/fixtures``: the invalid-key answer
 (``get_regions/invalid_key.json``, sent with a made-up key on 2026-10-25) and the
 quota headers of the keyed answers. GATS has no recorded 429, and neither document of its
 snapshot names one: the gateway's 429 is the one sdk-usda-psd recorded behind the same
-gateway (its ``tests/fixtures/get_commodities/over_rate_limit.json``, 2026-10-23), served in
-memory at GATS's paths, and every such test says so.
+gateway (its ``tests/fixtures/get_commodities/over_rate_limit.json``, 2026-10-23), built once
+by the fixture ``over_rate_limit`` of ``tests/conftest.py`` and served in memory at GATS's
+paths, and every such test says so.
 The gateway and its quota policy are the shared package's (``xippios.usda.fas``'s
 ``Gateway``, sdk-core ADR-0032, sdk-core ADR-0037), whose tests hold its answers, the key's
 codes, the policy's headers and window, a 429 classified on its own and core's retries of a
@@ -71,24 +72,6 @@ UN_IMPORT_RELEASES = "/api/gats/UNTrade/data/imports/dataReleaseDates"
 def recorded(endpoint: str, case: str) -> httpx.Response:
     """A recorded answer as an ``httpx.Response``, for calling ``classify`` directly."""
     return response_from_fixture(load_fixture(FIXTURES / endpoint / f"{case}.json"))
-
-
-OVER_RATE_LIMIT = {
-    "error": {
-        "code": "OVER_RATE_LIMIT",
-        "message": (
-            "You have exceeded your rate limit. Try again later or contact us for "
-            "assistance: https://api.fas.usda.gov:443"
-        ),
-    }
-}
-"""NOT RECORDED here: the body of the 429 that sdk-usda-psd recorded behind the same gateway,
-served in memory at a GATS path, since the gateway answers a spent quota alike on every path
-behind it (conventions §10, kind 3)."""
-SPENT = {"Retry-After": "3151", "x-ratelimit-limit": "1000", "x-ratelimit-remaining": "0"}
-"""NOT RECORDED here: three quota headers of sdk-usda-psd's recorded 429, ``retry-after``,
-``x-ratelimit-limit`` and ``x-ratelimit-remaining``, served with its body at a GATS path
-(conventions §10, kind 3)."""
 
 
 def test_the_client_is_wired_for_the_gateway() -> None:
@@ -172,7 +155,9 @@ def test_an_empty_404_falls_through_to_core() -> None:
 
 @pytest.mark.anyio
 @pytest.mark.rate_limited
-async def test_the_policy_reads_a_429_through_core(respx_mock: respx.MockRouter) -> None:
+async def test_the_policy_reads_a_429_through_core(
+    respx_mock: respx.MockRouter, over_rate_limit: httpx.Response
+) -> None:
     """NOT RECORDED here: psd's recorded 429, its body and three quota headers, served in
     memory on a GATS path behind the same gateway, which answers a spent quota alike on every
     path behind it (conventions §10, kind 3), through the package's client. Core's
@@ -181,9 +166,7 @@ async def test_the_policy_reads_a_429_through_core(respx_mock: respx.MockRouter)
     from now, and the next request is refused before it is sent, in the gateway's name.
     Marked ``rate_limited``: the refusal is the policy's pause, which the plugin turns
     off."""
-    route = respx_mock.get(f"{BASE_URL}/api/gats/countries").mock(
-        return_value=httpx.Response(429, json=OVER_RATE_LIMIT, headers=SPENT)
-    )
+    route = respx_mock.get(f"{BASE_URL}/api/gats/countries").mock(return_value=over_rate_limit)
     with pytest.raises(RateLimitError) as info:
         await api.get_countries()
     slack = CLOCK_SLACK.total_seconds()
@@ -435,7 +418,9 @@ async def test_un_trade_data_is_cached_for_a_day(replay_fixture: ReplayFixture) 
 @pytest.mark.anyio
 @pytest.mark.rate_limited
 async def test_a_cached_release_list_answers_while_the_quota_is_spent(
-    replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+    replay_fixture: ReplayFixture,
+    respx_mock: respx.MockRouter,
+    over_rate_limit: httpx.Response,
 ) -> None:
     """NOT RECORDED here: psd's recorded 429, its body and three quota headers, served in
     memory on a GATS path behind the same gateway, which answers a spent quota alike on every
@@ -445,9 +430,7 @@ async def test_a_cached_release_list_answers_while_the_quota_is_spent(
     Marked ``rate_limited``: the refusal is the policy's pause, which the plugin turns off."""
     releases = replay_fixture("get_census_export_data_release_info", "all")
     first = (await api.get_census_export_data_release_info()).payload
-    spent = respx_mock.get(f"{BASE_URL}{REGIONS}").mock(
-        return_value=httpx.Response(429, json=OVER_RATE_LIMIT, headers=SPENT)
-    )
+    spent = respx_mock.get(f"{BASE_URL}{REGIONS}").mock(return_value=over_rate_limit)
     with pytest.raises(RateLimitError):
         await client.get_answer(REGIONS)
     cached = (await api.get_census_export_data_release_info()).payload

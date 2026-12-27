@@ -439,7 +439,8 @@ is one record per HS10 code and month, in month order, and the cap keeps the new
 bounds; 777 for exports to China in August 2026 alone, which are cut). A series stays
 unpaged: its months together can pass the cache's bytes, so a second run could send a
 request per month again. The three customs-district series tools are capped the same way, a
-record per district, code and month, with ``DISTRICT_SERIES_NOTE``, which names
+record per district, code and month, so that the 230 records for exports to Iceland over
+July and August 2026 are cut already, with ``DISTRICT_SERIES_NOTE``, which names
 ``customs_district_id`` as well.
 ``get_census_release_dates`` keeps the default bounds with a note of its own,
 ``RELEASE_DATES_NOTE``: 716 months, newest first, of which the newest 200 arrive, 202608

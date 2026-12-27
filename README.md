@@ -171,12 +171,32 @@ can be an earlier month's than the end month's (2025-12 to 2026-02 gives Decembe
 
 `get_customs_district_export_series`, `get_customs_district_import_series` and
 `get_customs_district_reexport_series` answer the same range by US customs district, one
-record per month, district and HS10 code, each with its `customs_district_id`. They take the
-arguments of the series above and `customs_district_id`, by name and checked before the first
-request too, and both filters select records of every month's answer, so neither saves a
-request. As the month tasks by district, they read the release list of another flow, the
-imports series the Census imports list and the other two the Census exports list, refuse
-every month that it lacks, and leave `meta.vintage` and `meta.published_at` empty.
+record per month, district and HS10 code, each with its `customs_district_id`:
+
+```python
+from xippios.usda.gats import get_customs_district_import_series
+
+fillets = get_customs_district_import_series(  # fish fillets from Iceland through New York
+    "IC",
+    start_year=2026,
+    start_month=7,
+    end_year=2026,
+    end_month=8,
+    hs10_code="0304",
+    customs_district_id=10,
+)
+len(fillets.data)  # 26: 13 records for July, then 13 for August, of 107 in all districts
+row = fillets.data[0]
+row.date, row.customs_district_id, row.hs10_code  # "202607", 10, "0304410010"
+fillets.meta.vintage  # None: the release list read is another flow's
+```
+
+They take the arguments of the series above and `customs_district_id`, by name and checked
+before the first request too, and both filters select records of every month's answer, so
+neither saves a request. As the month tasks by district, they read the release list of
+another flow, the imports series the Census imports list and the other two the Census exports
+list, refuse every month that it lacks, and leave `meta.vintage` and `meta.published_at`
+empty.
 
 **Pacing.** A series spends one keyed request per month, plus the release list unless
 the client's cache holds it, and sends them one after another at the client's pace of

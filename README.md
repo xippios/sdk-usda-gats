@@ -22,11 +22,11 @@ is the one documented choice that a caller cannot make
 (https://github.com/xippios/sdk-usda-gats/issues/64). It is not offered, since it carries the
 records of the JSON answer, which the package reads already: the maintainer's decision of
 2026-12-04 (https://github.com/xippios/sdk-usda-gats/issues/64#issuecomment-7407571017). What
-the package adds is one partner's
-series over months and filters that select records of an answer, of a release list and of
-the packaged lists. It ranks no partner, sums no record and picks no month for the caller:
-a caller reads every record as GATS sends it. What the package observed of GATS that the
-documentation does not say, each note with its probe, stands in `docs/upstream/OBSERVED.md`.
+the package adds is one partner's series over months, by US customs district too, and
+filters that select records of an answer, of a release list and of the packaged lists. It
+ranks no partner, sums no record and picks no month for the caller: a caller reads
+every record as GATS sends it. What the package observed of GATS that the documentation does
+not say, each note with its probe, stands in `docs/upstream/OBSERVED.md`.
 
 ## Install
 
@@ -136,7 +136,7 @@ is refused before the request, since GATS prints its release times without one.
 
 ### Month series
 
-The three series tasks answer one partner over a range of months, at most 60 in Python
+The six series tasks answer one partner over a range of months, at most 60 in Python
 and over HTTP and 24 over MCP by default (the ceiling is process-wide, see [MCP](#mcp)),
 as one flat list in month order; every record carries its month in `date`:
 
@@ -162,12 +162,21 @@ last of a discontinued code that is no other code's parent are passed over witho
 and named in a note (`"D1"` for 1987-06 to 1988-01 fetches the seven months to 198712),
 while a parent code passes for every month. The flow's release list is read once: a range
 with a month not released yet raises `NotFoundError` naming that month and the latest
-released, rather than returning the months that are, and the exports and imports series pass
-over the months before January 1967 in a note, while the re-exports series refuses every
-month the list lacks. `meta.vintage` of the exports and imports series is the newest release
-time among the range's months, which across Census's annual revision can be an earlier
-month's than the end month's (2025-12 to 2026-02 gives December's revised
+released, rather than returning the months that are, and the Census exports and imports
+series pass over the months before January 1967 in a note, while the Census re-exports series
+refuses every month the list lacks. `meta.vintage` of the Census exports and imports series
+is the newest release time among the range's months, which across Census's annual revision
+can be an earlier month's than the end month's (2025-12 to 2026-02 gives December's revised
 `2026-06-24T08:00:00`); `get_census_release_dates` has each month's own.
+
+`get_customs_district_export_series`, `get_customs_district_import_series` and
+`get_customs_district_reexport_series` answer the same range by US customs district, one
+record per month, district and HS10 code, each with its `customs_district_id`. They take the
+arguments of the series above and `customs_district_id`, by name and checked before the first
+request too, and both filters select records of every month's answer, so neither saves a
+request. As the month tasks by district, they read the release list of another flow, the
+imports series the Census imports list and the other two the Census exports list, refuse
+every month that it lacks, and leave `meta.vintage` and `meta.published_at` empty.
 
 **Pacing.** A series spends one keyed request per month, plus the release list unless
 the client's cache holds it, and sends them one after another at the client's pace of
@@ -296,7 +305,8 @@ tool's filters: one partner-month is one row per HS10 product (777 rows for expo
 in August 2026, 3,294 for imports, 1,697 by customs district), so the notes of the Census
 data tools name `hs10_code`, and those of the customs-district tools `customs_district_id`
 too, while a cut series shows its newest rows and its note says the rows run oldest month
-first and names `hs10_code` and fewer months; `usda_gats_list_hs6_commodities` names
+first and names `hs10_code` and fewer months, and `customs_district_id` too where the series
+runs by district; `usda_gats_list_hs6_commodities` names
 `search` and `hs6_code`, `usda_gats_list_commodities` its three filters. Those two, the two
 release-date tools and the three Census month tools without a district take `offset`, the
 rows already shown, and answer the next rows from the packaged list or the client's cache
@@ -351,6 +361,9 @@ server, per process.
 | `GATSData_GetCustomsDistrictsExports` (`customsDistrictExports/partnerCode/{partnerCode}/year/{year}/month/{month}`) | `get_customs_district_exports(partner_code, year, month, *, hs10_code=None, customs_district_id=None)` | `usda_gats_get_customs_district_exports` | alpha |
 | `GATSData_GetCustomsDistrictsImports` (`customsDistrictImports/partnerCode/{partnerCode}/year/{year}/month/{month}`) | `get_customs_district_imports(partner_code, year, month, *, hs10_code=None, customs_district_id=None)` | `usda_gats_get_customs_district_imports` | alpha |
 | `GATSData_GetCustomsDistrictsReExports` (`customsDistrictReExports/partnerCode/{partnerCode}/year/{year}/month/{month}`) | `get_customs_district_reexports(partner_code, year, month, *, hs10_code=None, customs_district_id=None)` | `usda_gats_get_customs_district_reexports` | alpha |
+| `GATSData_GetCustomsDistrictsExports`, one request per month | `get_customs_district_export_series(partner_code, *, start_year, start_month, end_year, end_month, hs10_code=None, customs_district_id=None)`, at most 60 months in Python and over HTTP, 24 on the MCP server by default | `usda_gats_get_customs_district_export_series` | alpha |
+| `GATSData_GetCustomsDistrictsImports`, one request per month | `get_customs_district_import_series(partner_code, *, start_year, start_month, end_year, end_month, hs10_code=None, customs_district_id=None)`, at most 60 months in Python and over HTTP, 24 on the MCP server by default | `usda_gats_get_customs_district_import_series` | alpha |
+| `GATSData_GetCustomsDistrictsReExports`, one request per month | `get_customs_district_reexport_series(partner_code, *, start_year, start_month, end_year, end_month, hs10_code=None, customs_district_id=None)`, at most 60 months in Python and over HTTP, 24 on the MCP server by default | `usda_gats_get_customs_district_reexport_series` | alpha |
 | `GATSData_GetCensusExportDataReleaseInfo` (`census/data/exports/dataReleaseDates`) | `get_census_release_dates("X", *, statistical_year_month=None, since=None)`; read by the exports and re-exports tasks and series too | `usda_gats_get_census_release_dates` | alpha |
 | `GATSData_GetCensusImportDataReleaseInfo` (`census/data/imports/dataReleaseDates`) | `get_census_release_dates("M", *, statistical_year_month=None, since=None)`; read by the imports tasks and series too | `usda_gats_get_census_release_dates` | alpha |
 | `GATSData_GetUNTradeExports` (`UNTradeExports/reporterCode/{reporterCode}/year/{year}`) | `get_un_exports(reporter_code, year, *, partner_country_code=None, hs6_code=None)` | `usda_gats_get_un_exports` | frozen, last release 2021-01-18 |
@@ -365,10 +378,10 @@ server, per process.
 | `GATSData_GetUnitsOfMeasure` (`unitsOfMeasure`) | `list_units_of_measure()`, packaged as `reference/unitsOfMeasure.json`; `enums.UnitOfMeasureId` | `usda_gats_list_units_of_measure` | alpha |
 | `GATSData_GetCustomsDistricts` (`customsDistricts`) | `list_customs_districts()`, packaged as `reference/customsDistricts.json`, which checks `customs_district_id` | `usda_gats_list_customs_districts` | alpha |
 
-All nineteen operations of the snapshot (`docs/upstream/`) are wrapped, with the same
-twenty tasks as 0.2.0, on xippios-core 0.5.x (`~=0.5.0`) and xippios-usda-fas 0.1.x
-(`~=0.1.0`): six Census data tasks, three month series, the Census release dates, four UN
-Trade tasks and six list tasks.
+All nineteen operations of the snapshot (`docs/upstream/`) are wrapped by twenty-three
+tasks, on xippios-core 0.5.x (`~=0.5.0`) and xippios-usda-fas 0.1.x (`~=0.1.0`): six Census
+data tasks, six month series, the Census release dates, four UN Trade tasks and six list
+tasks.
 Alpha: the public surface may change in a minor version before 1.0 (conventions §12);
 `CHANGELOG.md` lists every change. The UN Trade tasks wrap a frozen series (conventions
 §4): their rows name the feed's last release, 2021-01-18, as `docs/upstream/OBSERVED.md`

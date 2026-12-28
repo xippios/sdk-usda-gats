@@ -41,11 +41,11 @@ Release metadata. ``meta.vintage`` of ``get_census_exports`` and ``get_census_im
 ``releaseTimeStamp`` of the month's record in its release list, as upstream states it
 (``"2026-10-06T08:00:00"`` for 2026-08): upstream's identifier of the release that last
 revised the month's figures (conventions §4), set for an empty result too. The re-exports
-task and the three customs-district tasks leave ``vintage`` and ``published_at`` empty: the
-list they read is another flow's, the Census exports' or imports', which states the release
-of that flow and none of the data they answer (sdk-core ADR-0060, decisions 2 and 8). They
-still check the month against it, assuming that it holds for their data, and a refusal names
-the list read and that assumption. Upstream says "Census reports data on a
+task and the three customs-district month tasks leave ``vintage`` and ``published_at``
+empty: the list they read is another flow's, the Census exports' or imports', which states
+the release of that flow and none of the data they answer (sdk-core ADR-0060, decisions 2
+and 8). They still check the month against it, assuming that it holds for their data, and a
+refusal names the list read and that assumption. Upstream says "Census reports data on a
 monthly basis with corrections applied once a year", and the list records only each
 month's latest release: the annual revision re-released 2023-01 to 2025-12 at
 ``2026-06-24T08:00:00``. The model keeps the time naive, and ``isoformat()`` gives back
@@ -428,8 +428,8 @@ answer under the cache's 16 MiB: its 24,936 codes as recorded, at the 334 bytes 
 of imports from China, are about 8.3 MB. The client's cache keeps the month for five
 minutes and the release list for an hour, so ``offset`` answers the next rows without a
 request (sdk-core ADR-0047, ADR-0061, decision 9), and core's note ends with the
-``offset`` to continue with. The three customs-district tools stay unpaged: a record per
-code and district, of 53 districts, has no list that keeps it under 16 MiB, which holds
+``offset`` to continue with. The three customs-district month tools stay unpaged: a record
+per code and district, of 53 districts, has no list that keeps it under 16 MiB, which holds
 about 47,700 records at the 352 bytes a record of district imports from Iceland, and a
 tool whose answer can pass the bound stays unpaged (ADR-0061, decision 9).
 The three Census series tools keep the default bounds with a note of their own,
@@ -721,10 +721,10 @@ def _data_meta(
     ``"2026-10-06T08:00:00"`` for 2026-08. ``published_at`` is that time, naive as FAS
     prints it, with ``published_at_naive`` set (sdk-core ADR-0041, decision 2). ``release``
     is ``None`` for a task whose list is another flow's, the re-exports and the three
-    customs-district tasks: the list states the release of the Census exports or imports,
-    not of the data answered, so ``vintage`` and ``published_at`` stay empty (sdk-core
-    ADR-0060, decisions 2 and 8); and for a month without data, which has no release.
-    ``request`` holds the task's arguments, a filter left ``None`` left out by
+    customs-district month tasks: the list states the release of the Census exports or
+    imports, not of the data answered, so ``vintage`` and ``published_at`` stay empty
+    (sdk-core ADR-0060, decisions 2 and 8); and for a month without data, which has no
+    release. ``request`` holds the task's arguments, a filter left ``None`` left out by
     ``ResultMeta``. ``retrieved_at`` is the oldest of the call's reads, as the client gives
     each (conventions §4); ``notes`` say what no record does, a month without data.
     """
@@ -1179,7 +1179,7 @@ async def _series[R: _Coded](
     hs10_code: str | None,
     customs_district_id: int | None = None,
 ) -> tuple[list[R], ResultMeta]:
-    """A Census series: the checks, the release list once, then ``fetch`` month by month.
+    """A series: the checks, the release list once, then ``fetch`` month by month.
 
     The arguments are checked first (``_series_months``). The months after the last of a
     discontinued leaf (``params.leaf_last_month``) are passed over without a request and named

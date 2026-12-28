@@ -79,16 +79,24 @@ Iceland's exports were 107 records in 14 districts, 16 of them in district 10 (N
 N.Y.), and China's 1,697 in 31 districts; Iceland's imports were 123 records in 21
 districts, 28 of them in district 10 and 51 fish fillets (HS10 codes under `0304`), 13 of
 the fillets in district 10, and its re-exports 13 records in 5 districts, 5 of them in
-district 10.
+district 10. Iceland's July answers were 123 exports records in 13 districts, 17 of them in
+district 10, 133 imports records in 19 districts, 34 of them in district 10 and 56 fish
+fillets, 13 of the fillets in district 10, and 19 re-exports records in 7 districts, 4 of
+them in district 10. So a series over July and August 2026 holds 230 exports records, 256
+imports records and 32 re-exports records by district. July's district records, asked for on
+2026-12-27, add up to the Census answers of July recorded two months before.
 
-Probe: 2026-10-26, `GATSData_GetCustomsDistrictsExports`,
+Probe: 2026-10-26 and 2026-12-27, `GATSData_GetCustomsDistrictsExports`,
 `GATSData_GetCustomsDistrictsImports` and `GATSData_GetCustomsDistrictsReExports`, against
 the Census answers of the same flow, partner and month, Iceland's recorded on 2026-10-26 and
 China's exports on 2026-10-25, the samples of "A Census record"; samples
 `tests/fixtures/get_customs_districts_exports/IC_2026_8.json`,
 `tests/fixtures/get_customs_districts_exports/CH_2026_8.json`,
 `tests/fixtures/get_customs_districts_imports/IC_2026_8.json` and
-`tests/fixtures/get_customs_districts_re_exports/IC_2026_8.json`.
+`tests/fixtures/get_customs_districts_re_exports/IC_2026_8.json`, recorded 2026-10-26, and
+`tests/fixtures/get_customs_districts_exports/IC_2026_7.json`,
+`tests/fixtures/get_customs_districts_imports/IC_2026_7.json` and
+`tests/fixtures/get_customs_districts_re_exports/IC_2026_7.json`, recorded 2026-12-27.
 
 ### A UN Trade record
 

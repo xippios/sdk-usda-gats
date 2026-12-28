@@ -41,11 +41,11 @@ Release metadata. ``meta.vintage`` of ``get_census_exports`` and ``get_census_im
 ``releaseTimeStamp`` of the month's record in its release list, as upstream states it
 (``"2026-10-06T08:00:00"`` for 2026-08): upstream's identifier of the release that last
 revised the month's figures (conventions §4), set for an empty result too. The re-exports
-task and the three customs-district tasks leave ``vintage`` and ``published_at`` empty: the
-list they read is another flow's, the Census exports' or imports', which states the release
-of that flow and none of the data they answer (sdk-core ADR-0060, decisions 2 and 8). They
-still check the month against it, assuming that it holds for their data, and a refusal names
-the list read and that assumption. Upstream says "Census reports data on a
+task and the three customs-district month tasks leave ``vintage`` and ``published_at``
+empty: the list they read is another flow's, the Census exports' or imports', which states
+the release of that flow and none of the data they answer (sdk-core ADR-0060, decisions 2
+and 8). They still check the month against it, assuming that it holds for their data, and a
+refusal names the list read and that assumption. Upstream says "Census reports data on a
 monthly basis with corrections applied once a year", and the list records only each
 month's latest release: the annual revision re-released 2023-01 to 2025-12 at
 ``2026-06-24T08:00:00``. The model keeps the time naive, and ``isoformat()`` gives back
@@ -110,6 +110,14 @@ earlier month's than the end month's; ``get_census_release_dates`` gives each mo
 ``meta.published_at`` is that newest time, naive, with ``meta.published_at_naive`` set. The
 re-exports series leaves both empty, as the re-exports month task does. ``meta.request`` carries
 the arguments, ``hs10_code`` when given.
+
+The three customs-district series tasks, ``get_customs_district_export_series``,
+``get_customs_district_import_series`` and ``get_customs_district_reexport_series``, answer the
+same range from the customs-district wrappers, under the same checks, the same ceiling and the
+same order of requests, and take ``customs_district_id`` beside ``hs10_code``, each applied to
+every month after its request. The list they read is another flow's, the Census exports list or
+imports list, as the customs-district month tasks' is, so a range with any month it lacks is
+refused whole, and ``vintage`` and ``published_at`` stay empty.
 
 The three UN Trade data tasks, ``get_un_exports``, ``get_un_imports`` and
 ``get_un_reexports``, answer one reporter and one statistical year across every partner
@@ -258,8 +266,11 @@ __all__ = [
     "get_census_reexport_series",
     "get_census_reexports",
     "get_census_release_dates",
+    "get_customs_district_export_series",
     "get_customs_district_exports",
+    "get_customs_district_import_series",
     "get_customs_district_imports",
+    "get_customs_district_reexport_series",
     "get_customs_district_reexports",
     "get_un_exports",
     "get_un_imports",
@@ -298,6 +309,14 @@ The longest range is ``SERIES``'s: 60 months in Python and over HTTP, 24 on the 
 server, which ``--series-months`` sets from 1 to 60. A range past the ceiling is refused
 before any request, naming it; this note only asks for fewer months."""
 
+DISTRICT_SERIES_NOTE = (
+    "the rows run month by month, oldest first, and the rows shown are the newest; filter "
+    "by hs10_code, a full code or a prefix such as the chapter '03', or by "
+    "customs_district_id, e.g. 10 (NEW YORK, N.Y.), or ask for fewer months to see the rest"
+)
+"""What a cut customs-district series tells the agent: ``SERIES_NOTE`` with the series' second
+filter, ``customs_district_id``."""
+
 SERIES = Ceiling(
     60,
     unit="months",
@@ -306,7 +325,7 @@ SERIES = Ceiling(
     help="one request per month, so 60 months take about a minute of calls",
     source=SOURCE,
 )
-"""The most months one Census series call spans, core's one ``Ceiling`` (sdk-core ADR-0054).
+"""The most months one series call spans, core's one ``Ceiling`` (sdk-core ADR-0054).
 
 60 months, five years, in Python and over HTTP, a self-imposed bound: one data request per
 month and the release list unless the client keeps it, at the client's pace of one request
@@ -382,8 +401,11 @@ MCP_CAPS: Mapping[str, ResultCap] = {
     "get_census_reexport_series": ResultCap(note=SERIES_NOTE, keep="last"),
     "get_census_reexports": ResultCap(note=HS10_NOTE, paged=True),
     "get_census_release_dates": ResultCap(note=RELEASE_DATES_NOTE, paged=True),
+    "get_customs_district_export_series": ResultCap(note=DISTRICT_SERIES_NOTE, keep="last"),
     "get_customs_district_exports": ResultCap(note=DISTRICT_NOTE),
+    "get_customs_district_import_series": ResultCap(note=DISTRICT_SERIES_NOTE, keep="last"),
     "get_customs_district_imports": ResultCap(note=DISTRICT_NOTE),
+    "get_customs_district_reexport_series": ResultCap(note=DISTRICT_SERIES_NOTE, keep="last"),
     "get_customs_district_reexports": ResultCap(note=DISTRICT_NOTE),
     "get_un_exports": ResultCap(note=UN_DATA_NOTE),
     "get_un_imports": ResultCap(note=UN_DATA_NOTE),
@@ -406,8 +428,8 @@ answer under the cache's 16 MiB: its 24,936 codes as recorded, at the 334 bytes 
 of imports from China, are about 8.3 MB. The client's cache keeps the month for five
 minutes and the release list for an hour, so ``offset`` answers the next rows without a
 request (sdk-core ADR-0047, ADR-0061, decision 9), and core's note ends with the
-``offset`` to continue with. The three customs-district tools stay unpaged: a record per
-code and district, of 53 districts, has no list that keeps it under 16 MiB, which holds
+``offset`` to continue with. The three customs-district month tools stay unpaged: a record
+per code and district, of 53 districts, has no list that keeps it under 16 MiB, which holds
 about 47,700 records at the 352 bytes a record of district imports from Iceland, and a
 tool whose answer can pass the bound stays unpaged (ADR-0061, decision 9).
 The three Census series tools keep the default bounds with a note of their own,
@@ -416,7 +438,10 @@ is one record per HS10 code and month, in month order, and the cap keeps the new
 (197 records for exports to Iceland over July and August 2026, all of them within the
 bounds; 777 for exports to China in August 2026 alone, which are cut). A series stays
 unpaged: its months together can pass the cache's bytes, so a second run could send a
-request per month again.
+request per month again. The three customs-district series tools are capped the same way, a
+record per district, code and month, so that the 230 records for exports to Iceland over
+July and August 2026 are cut already, with ``DISTRICT_SERIES_NOTE``, which names
+``customs_district_id`` as well.
 ``get_census_release_dates`` keeps the default bounds with a note of its own,
 ``RELEASE_DATES_NOTE``: 716 months, newest first, of which the newest 200 arrive, 202608
 back to 201001 as recorded, 16 years and 8 months; the note names its one filter,
@@ -696,10 +721,10 @@ def _data_meta(
     ``"2026-10-06T08:00:00"`` for 2026-08. ``published_at`` is that time, naive as FAS
     prints it, with ``published_at_naive`` set (sdk-core ADR-0041, decision 2). ``release``
     is ``None`` for a task whose list is another flow's, the re-exports and the three
-    customs-district tasks: the list states the release of the Census exports or imports,
-    not of the data answered, so ``vintage`` and ``published_at`` stay empty (sdk-core
-    ADR-0060, decisions 2 and 8); and for a month without data, which has no release.
-    ``request`` holds the task's arguments, a filter left ``None`` left out by
+    customs-district month tasks: the list states the release of the Census exports or
+    imports, not of the data answered, so ``vintage`` and ``published_at`` stay empty
+    (sdk-core ADR-0060, decisions 2 and 8); and for a month without data, which has no
+    release. ``request`` holds the task's arguments, a filter left ``None`` left out by
     ``ResultMeta``. ``retrieved_at`` is the oldest of the call's reads, as the client gives
     each (conventions §4); ``notes`` say what no record does, a month without data.
     """
@@ -1088,26 +1113,29 @@ def _series_months(
     end_year: int,
     end_month: int,
     hs10_code: str | None,
+    customs_district_id: int | None = None,
 ) -> list[tuple[int, int]]:
-    """Every argument of a Census series task, checked before any call; its months in order.
+    """Every argument of a series task, checked before any call; its months in order.
 
     ``validate_partner_month`` checks the partner code, the year and the month of the start and
     then of the end month; a discontinued code passes for every month, and ``_series`` passes
-    over the months after a leaf's last. Then the start must not be after the end, the span must
-    pass ``SERIES.check``, and ``hs10_code`` must pass ``validate_hs10_code``. A refusal of the
-    span is core's: it names the ceiling in force and, below 60, that it is the ceiling set for
-    this process, that the MCP server starts with 24 by default and that ``--series-months``
-    raises it, up to 60, and says that nothing was sent.
+    over the months after a leaf's last. Then the start must not be after the end, the span
+    must pass ``SERIES.check``, ``hs10_code`` must pass ``validate_hs10_code`` and
+    ``customs_district_id`` ``validate_customs_district_id``. A refusal of the span is core's:
+    it names the ceiling in force and, below 60, that it is the ceiling set for this process,
+    that the MCP server starts with 24 by default and that ``--series-months`` raises it, up to
+    60, and says that nothing was sent.
 
     Returns:
         ``(year, month)`` of every month from the start to the end, both included, oldest
         first, e.g. ``[(2026, 7), (2026, 8)]``.
 
     Raises:
-        UnknownCode: The packaged countries list lacks ``partner_code``.
+        UnknownCode: The packaged countries list lacks ``partner_code``, or the packaged
+            customs districts list ``customs_district_id``.
         InvalidRequestError: A year or a month is not valid, the start is after the end,
-            the range spans more months than ``SERIES.value``, or ``hs10_code`` is
-            not 1 to 10 digits.
+            the range spans more months than ``SERIES.value``, ``hs10_code`` is not 1 to 10
+            digits, or ``customs_district_id`` is no integer.
     """
     validate_partner_month(partner_code, start_year, start_month)
     validate_partner_month(partner_code, end_year, end_month)
@@ -1133,6 +1161,8 @@ def _series_months(
     )
     if hs10_code is not None:
         validate_hs10_code(hs10_code)
+    if customs_district_id is not None:
+        validate_customs_district_id(customs_district_id)
     return [(index // 12, index % 12 + 1) for index in range(first, last + 1)]
 
 
@@ -1147,8 +1177,9 @@ async def _series[R: _Coded](
     end_year: int,
     end_month: int,
     hs10_code: str | None,
+    customs_district_id: int | None = None,
 ) -> tuple[list[R], ResultMeta]:
-    """A Census series: the checks, the release list once, then ``fetch`` month by month.
+    """A series: the checks, the release list once, then ``fetch`` month by month.
 
     The arguments are checked first (``_series_months``). The months after the last of a
     discontinued leaf (``params.leaf_last_month``) are passed over without a request and named
@@ -1163,32 +1194,43 @@ async def _series[R: _Coded](
     them, and nothing runs concurrently. A request after the first month that fails raises its
     error, naming the months answered before it, and the series returns nothing (sdk-core
     ADR-0054). ``hs10_code`` filters every month's records, which are kept in upstream order and
-    concatenated in month order; a month that answers ``[]`` adds nothing.
+    concatenated in month order; a month that answers ``[]`` adds nothing. The district filter is
+    the task's, as for ``_month``.
 
     Args:
         fetch: The month's data wrapper, e.g. ``api.get_census_exports``.
         endpoint: Its operation, ``meta.endpoint``, e.g. ``"GATSData_GetCensusExports"``.
         product_type: Which release list to check: ``ProductType.X`` for exports and
             re-exports, ``ProductType.M`` for imports.
-        data: What was asked for, for the refusal, e.g. ``"re-exports"``; ``None`` when
-            it is the list's own flow.
+        data: What was asked for, for the refusal, e.g. ``"re-exports"`` or
+            ``"customs-district imports"``; ``None`` when it is the list's own flow.
         partner_code: The partner, e.g. ``"IC"``.
         start_year: The first month's year, e.g. ``2026``.
         start_month: The first month, e.g. ``7``.
         end_year: The last month's year, e.g. ``2026``.
         end_month: The last month, included, e.g. ``8``.
         hs10_code: A prefix of the HS10 code, e.g. ``"03"``, or ``None``.
+        customs_district_id: The district a district series keeps, for the check and
+            ``meta.request``, or ``None``.
 
     Returns:
         The records in month order and their ``ResultMeta``: ``vintage`` the newest
         ``releaseTimeStamp`` among the range's months as upstream states it,
         ``published_at`` that time, naive, with ``published_at_naive`` set, both empty when
-        ``data`` names another flow than the list's, ``request`` the arguments,
-        ``hs10_code`` when given. The task builds its ``Result`` from the
+        ``data`` names another flow than the list's, ``request`` the arguments, a filter
+        when given. The task builds its ``Result`` from the
         two, since pydantic cannot parametrise ``Result`` with a type variable bound to a
         protocol.
     """
-    months = _series_months(partner_code, start_year, start_month, end_year, end_month, hs10_code)
+    months = _series_months(
+        partner_code,
+        start_year,
+        start_month,
+        end_year,
+        end_month,
+        hs10_code,
+        customs_district_id,
+    )
     codes = [f"{year:04d}{month:02d}" for year, month in months]
     request: dict[str, object] = {
         "partner_code": partner_code,
@@ -1197,6 +1239,7 @@ async def _series[R: _Coded](
         "end_year": end_year,
         "end_month": end_month,
         "hs10_code": hs10_code,
+        "customs_district_id": customs_district_id,
     }
     last = leaf_last_month(partner_code)
     ended = [month for month, code in zip(months, codes, strict=True) if last and code > last]
@@ -1225,8 +1268,8 @@ async def _series[R: _Coded](
     )
     records = [record for _, answer in answers for record in _matching(answer.payload, hs10_code)]
     retrieved_at = min([fetched, *(answer.retrieved_at for _, answer in answers)])
-    # Another flow's list states no release of the data: the re-exports' series leaves both
-    # empty (sdk-core ADR-0060, decisions 2 and 8).
+    # Another flow's list states no release of the data: the re-exports' and the
+    # customs-district series leave both empty (sdk-core ADR-0060, decisions 2 and 8).
     newest = (
         None
         if data is not None or not wanted
@@ -1248,9 +1291,9 @@ def _newest_meta(
     A Census series' newest among its months, or a Census release list's newest among all
     its records, filtered or not; ``vintage`` is the time written back with ``isoformat()``,
     upstream's text, and ``published_at`` the time, naive and flagged (sdk-core ADR-0041,
-    decision 2). ``newest`` is ``None`` for the re-exports series, whose list is another
-    flow's, for a series that requested no month and for a release list without a record;
-    ``notes`` name the months a series passed over.
+    decision 2). ``newest`` is ``None`` for the re-exports and the customs-district series,
+    whose list is another flow's, for a series that requested no month and for a release list
+    without a record; ``notes`` name the months a series passed over.
     """
     return ResultMeta(
         source=SOURCE,
@@ -1447,6 +1490,205 @@ async def get_census_reexport_series_async(
         hs10_code,
     )
     return Result(data=records, meta=meta)
+
+
+@names_codes(partner_code=COUNTRIES, customs_district_id=DISTRICTS)
+async def get_customs_district_export_series_async(
+    partner_code: str,
+    *,
+    start_year: int,
+    start_month: int,
+    end_year: int,
+    end_month: int,
+    hs10_code: str | None = None,
+    customs_district_id: int | None = None,
+) -> Result[list[CustomsDistrictExport]]:
+    """US exports to one partner over a range of months by US customs district, oldest first.
+
+    The records ``get_customs_district_exports`` answers for each month from the start month to
+    the end month, both included, as one list in month order, each with its ``date`` and its
+    ``customs_district_id``. At most 61 requests, 244 attempts with retries, in Python and over
+    HTTP, and 25 in 100 on the MCP server at its default ceiling of 24 months: the exports
+    release list once, or none while the client keeps it, then one
+    ``GATSData_GetCustomsDistrictsExports`` request per month, one after another. The package
+    checks the exports list, assuming it holds for the district records. Everything is checked
+    before the first request, and a month the list lacks refuses the series with
+    ``NotFoundError``; a failure after the first month names the months answered, and none is
+    returned. ``meta.vintage`` and ``meta.published_at`` stay empty: the list states the Census
+    exports' release, not the district records'.
+
+    Args:
+        partner_code: GATS's two-character country code, not ISO, as ``list_countries`` lists
+            it, e.g. ``"IC"`` (Iceland), ``"CH"`` (China), ``"MX"`` (Mexico). Checked as for
+            ``get_census_exports``, for the start and for the end month; the months after the
+            last of a discontinued code that is no parent are passed over with a note
+            (``"D1"``, Denmark, 198712, for 1987-06 to 1988-01), while a parent code (``"Y1"``)
+            and a two-digit code of region ``R99`` (``"01"``) pass for every month.
+        start_year: The first month's year, four digits, e.g. ``2026``; the lists that the
+            months are checked against start in January 1967.
+        start_month: The first month, 1 to 12, e.g. ``6`` (June).
+        end_year: The last month's year, four digits, e.g. ``2026``.
+        end_month: The last month, 1 to 12, included, e.g. ``8`` (August); at most 59 months
+            after the first in Python and over HTTP, 23 on the MCP server as
+            ``xippios-usda-gats-mcp`` starts it without ``--series-months``. A start after the
+            end is refused, and so is a range of more months than the ceiling in force,
+            ``SERIES``, naming it.
+        hs10_code: Keep only the products whose HS10 code starts with this, in every month, 1
+            to 10 digits as text, e.g. ``"0709202000"`` (one product), ``"21"`` (chapter 21).
+            ``None`` (the default) keeps every product.
+        customs_district_id: Keep only this US customs district, in every month, an id
+            ``list_customs_districts`` lists, e.g. ``10`` (NEW YORK, N.Y.), ``1``
+            (PORTLAND,MAINE), ``52`` (MIAMI, FLA.). ``None`` (the default) keeps every
+            district. Both filters apply after each month's request. An id the packaged
+            districts list lacks is refused before any request, naming the nearest listed ids
+            with their names.
+    """
+    records, meta = await _series(
+        api.get_customs_districts_exports,
+        "GATSData_GetCustomsDistrictsExports",
+        ProductType.X,
+        "customs-district exports",
+        partner_code,
+        start_year,
+        start_month,
+        end_year,
+        end_month,
+        hs10_code,
+        customs_district_id,
+    )
+    return Result(data=_in_district(records, customs_district_id), meta=meta)
+
+
+@names_codes(partner_code=COUNTRIES, customs_district_id=DISTRICTS)
+async def get_customs_district_import_series_async(
+    partner_code: str,
+    *,
+    start_year: int,
+    start_month: int,
+    end_year: int,
+    end_month: int,
+    hs10_code: str | None = None,
+    customs_district_id: int | None = None,
+) -> Result[list[CustomsDistrictImport]]:
+    """US imports from one partner over a range of months by US customs district, oldest first.
+
+    The records ``get_customs_district_imports`` answers for each month from the start month to
+    the end month, both included, as one list in month order, each with its ``date`` and its
+    ``customs_district_id``. At most 61 requests, 244 attempts with retries, in Python and over
+    HTTP, and 25 in 100 on the MCP server at its default ceiling of 24 months: the imports
+    release list once, or none while the client keeps it, then one
+    ``GATSData_GetCustomsDistrictsImports`` request per month, one after another. The package
+    checks the imports list, assuming it holds for the district records. Everything is checked
+    before the first request, and a month the list lacks refuses the series with
+    ``NotFoundError``; a failure after the first month names the months answered, and none is
+    returned. ``meta.vintage`` and ``meta.published_at`` stay empty: the list states the Census
+    imports' release, not the district records'.
+
+    Args:
+        partner_code: GATS's two-character country code, not ISO, as ``list_countries`` lists
+            it, e.g. ``"IC"`` (Iceland), ``"CH"`` (China), ``"MX"`` (Mexico). Checked as for
+            ``get_census_exports``, for the start and for the end month; the months after the
+            last of a discontinued code that is no parent are passed over with a note
+            (``"D1"``, Denmark, 198712, for 1987-06 to 1988-01), while a parent code (``"Y1"``)
+            and a two-digit code of region ``R99`` (``"01"``) pass for every month.
+        start_year: The first month's year, four digits, e.g. ``2026``; the lists that the
+            months are checked against start in January 1967.
+        start_month: The first month, 1 to 12, e.g. ``6`` (June).
+        end_year: The last month's year, four digits, e.g. ``2026``.
+        end_month: The last month, 1 to 12, included, e.g. ``8`` (August); at most 59 months
+            after the first in Python and over HTTP, 23 on the MCP server as
+            ``xippios-usda-gats-mcp`` starts it without ``--series-months``. A start after the
+            end is refused, and so is a range of more months than the ceiling in force,
+            ``SERIES``, naming it.
+        hs10_code: Keep only the products whose HS10 code starts with this, in every month, 1
+            to 10 digits as text, e.g. ``"0304"`` (fish fillets), ``"0302140003"`` (one
+            product). ``None`` (the default) keeps every product.
+        customs_district_id: Keep only this US customs district, in every month, an id
+            ``list_customs_districts`` lists, e.g. ``10`` (NEW YORK, N.Y.), ``4`` (BOSTON,
+            MASS.), ``1`` (PORTLAND,MAINE). ``None`` (the default) keeps every district. Both
+            filters apply after each month's request. An id the packaged districts list lacks
+            is refused before any request, naming the nearest listed ids with their names.
+    """
+    records, meta = await _series(
+        api.get_customs_districts_imports,
+        "GATSData_GetCustomsDistrictsImports",
+        ProductType.M,
+        "customs-district imports",
+        partner_code,
+        start_year,
+        start_month,
+        end_year,
+        end_month,
+        hs10_code,
+        customs_district_id,
+    )
+    return Result(data=_in_district(records, customs_district_id), meta=meta)
+
+
+@names_codes(partner_code=COUNTRIES, customs_district_id=DISTRICTS)
+async def get_customs_district_reexport_series_async(
+    partner_code: str,
+    *,
+    start_year: int,
+    start_month: int,
+    end_year: int,
+    end_month: int,
+    hs10_code: str | None = None,
+    customs_district_id: int | None = None,
+) -> Result[list[CustomsDistrictExport]]:
+    """US re-exports to one partner over a range of months by US customs district, oldest first.
+
+    The records ``get_customs_district_reexports`` answers for each month from the start month
+    to the end month, both included, as one list in month order, each with its ``date`` and its
+    ``customs_district_id``. At most 61 requests, 244 attempts with retries, in Python and over
+    HTTP, and 25 in 100 on the MCP server at its default ceiling of 24 months: the exports
+    release list once, or none while the client keeps it, then one
+    ``GATSData_GetCustomsDistrictsReExports`` request per month, one after another. The package
+    checks the exports list, assuming it holds, since upstream publishes none for re-exports.
+    Everything is checked before the first request, and a month the list lacks refuses the
+    series with ``NotFoundError``; a failure after the first month names the months answered,
+    and none is returned. ``meta.vintage`` and ``meta.published_at`` stay empty: the list
+    states no release of re-exports.
+
+    Args:
+        partner_code: GATS's two-character country code, not ISO, as ``list_countries`` lists
+            it, e.g. ``"IC"`` (Iceland), ``"CH"`` (China), ``"MX"`` (Mexico). Checked as for
+            ``get_census_exports``, for the start and for the end month; the months after the
+            last of a discontinued code that is no parent are passed over with a note
+            (``"D1"``, Denmark, 198712, for 1987-06 to 1988-01), while a parent code (``"Y1"``)
+            and a two-digit code of region ``R99`` (``"01"``) pass for every month.
+        start_year: The first month's year, four digits, e.g. ``2026``; the lists that the
+            months are checked against start in January 1967.
+        start_month: The first month, 1 to 12, e.g. ``6`` (June).
+        end_year: The last month's year, four digits, e.g. ``2026``.
+        end_month: The last month, 1 to 12, included, e.g. ``8`` (August); at most 59 months
+            after the first in Python and over HTTP, 23 on the MCP server as
+            ``xippios-usda-gats-mcp`` starts it without ``--series-months``. A start after the
+            end is refused, and so is a range of more months than the ceiling in force,
+            ``SERIES``, naming it.
+        hs10_code: Keep only the products whose HS10 code starts with this, in every month, 1
+            to 10 digits as text, e.g. ``"62"`` (chapter 62), ``"1905901049"`` (one product).
+            ``None`` (the default) keeps every product.
+        customs_district_id: Keep only this US customs district, in every month, an id
+            ``list_customs_districts`` lists, e.g. ``10`` (NEW YORK, N.Y.), ``41`` (CLEVELAND,
+            OHIO), ``52`` (MIAMI, FLA.). ``None`` (the default) keeps every district. Both
+            filters apply after each month's request. An id the packaged districts list lacks
+            is refused before any request, naming the nearest listed ids with their names.
+    """
+    records, meta = await _series(
+        api.get_customs_districts_re_exports,
+        "GATSData_GetCustomsDistrictsReExports",
+        ProductType.X,
+        "customs-district re-exports",
+        partner_code,
+        start_year,
+        start_month,
+        end_year,
+        end_month,
+        hs10_code,
+        customs_district_id,
+    )
+    return Result(data=_in_district(records, customs_district_id), meta=meta)
 
 
 async def get_census_release_dates_async(
@@ -2394,8 +2636,11 @@ get_census_imports = sync(get_census_imports_async)
 get_census_reexport_series = sync(get_census_reexport_series_async)
 get_census_reexports = sync(get_census_reexports_async)
 get_census_release_dates = sync(get_census_release_dates_async)
+get_customs_district_export_series = sync(get_customs_district_export_series_async)
 get_customs_district_exports = sync(get_customs_district_exports_async)
+get_customs_district_import_series = sync(get_customs_district_import_series_async)
 get_customs_district_imports = sync(get_customs_district_imports_async)
+get_customs_district_reexport_series = sync(get_customs_district_reexport_series_async)
 get_customs_district_reexports = sync(get_customs_district_reexports_async)
 get_un_exports = sync(get_un_exports_async)
 get_un_imports = sync(get_un_imports_async)

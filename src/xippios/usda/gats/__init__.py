@@ -2,7 +2,7 @@
 
 Upstream: USDA FAS Global Agricultural Trade System.
 
-``tasks`` also exposes the Census series ceiling, ``SERIES``, core's ``Ceiling``, and what
+``tasks`` also exposes the series' ceiling, ``SERIES``, core's ``Ceiling``, and what
 the MCP server reads from the module, ``MCP_INSTRUCTIONS``, ``MCP_CAPS`` and the option
 hooks ``mcp_add_options`` and ``mcp_apply_options``, which are not tasks: they are not in
 ``tasks.__all__``, so no adapter registers them, and not re-exported here.
@@ -17,8 +17,11 @@ from xippios.usda.gats.tasks import (
     get_census_reexport_series,
     get_census_reexports,
     get_census_release_dates,
+    get_customs_district_export_series,
     get_customs_district_exports,
+    get_customs_district_import_series,
     get_customs_district_imports,
+    get_customs_district_reexport_series,
     get_customs_district_reexports,
     get_un_exports,
     get_un_imports,
@@ -41,8 +44,11 @@ __all__ = [
     "get_census_reexport_series",
     "get_census_reexports",
     "get_census_release_dates",
+    "get_customs_district_export_series",
     "get_customs_district_exports",
+    "get_customs_district_import_series",
     "get_customs_district_imports",
+    "get_customs_district_reexport_series",
     "get_customs_district_reexports",
     "get_un_exports",
     "get_un_imports",

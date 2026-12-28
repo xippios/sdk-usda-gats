@@ -4,6 +4,43 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/) (pre-1.0: breaking changes bump the minor).
 
+## [0.4.2] - 2026-12-28
+
+### Added
+
+- `get_customs_district_export_series`, `get_customs_district_import_series` and
+  `get_customs_district_reexport_series` return one partner's trade by US customs district
+  over a range of months, each record with its month and its district, as Python calls, MCP
+  tools and HTTP routes. They take the arguments of the Census series and
+  `customs_district_id`, send the release list's request and one per month under the same
+  ceiling, 60 months and 24 on the MCP server by default, and leave `meta.vintage` empty, as
+  the month tasks by district do. (https://github.com/xippios/sdk-usda-gats/issues/39,
+  https://github.com/xippios/sdk-usda-gats/issues/100)
+
+### Changed
+
+- A caller sees no change. `CLAUDE.md`, the instructions for work on the package, takes in the
+  three customs-district month series: the nine tasks that read another flow's release list,
+  the tools that stay unpaged over MCP, the 22 tests on units that are marked to fail and the
+  live run's 29 requests. (https://github.com/xippios/sdk-usda-gats/issues/104)
+- A caller sees no change. The tests build the gateway's answer to a spent quota, its body
+  and its three quota headers, once in `tests/conftest.py`, where `tests/test_client.py` held
+  one copy and `tests/test_tasks.py` two. (https://github.com/xippios/sdk-usda-gats/issues/44)
+
+### Fixed
+
+- The README says what narrows a cut answer of each customs-district tool over MCP:
+  `hs10_code` and `customs_district_id`, and for the three series fewer months too.
+  `docs/upstream/OBSERVED.md` counts the 116 HS10 codes of the recorded re-exports, held by a
+  test, and dates its note on the hourly quota by every recording, and three docstrings name
+  the series tools and the filters they mean. No answer of the package changes.
+  (https://github.com/xippios/sdk-usda-gats/issues/107,
+  https://github.com/xippios/sdk-usda-gats/issues/109,
+  https://github.com/xippios/sdk-usda-gats/issues/110,
+  https://github.com/xippios/sdk-usda-gats/issues/111,
+  https://github.com/xippios/sdk-usda-gats/issues/112,
+  https://github.com/xippios/sdk-usda-gats/issues/116)
+
 ## [0.4.1] - 2026-12-05
 
 ### Added

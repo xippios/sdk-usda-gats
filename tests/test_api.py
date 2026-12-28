@@ -444,7 +444,15 @@ async def test_get_customs_districts_exports(replay_fixture: ReplayFixture) -> N
 
 
 @pytest.mark.parametrize(
-    ("wrapper", "district_endpoint", "national", "national_endpoint", "partner_code", "count"),
+    (
+        "wrapper",
+        "district_endpoint",
+        "national",
+        "national_endpoint",
+        "partner_code",
+        "month",
+        "count",
+    ),
     [
         (
             api.get_customs_districts_exports,
@@ -452,6 +460,7 @@ async def test_get_customs_districts_exports(replay_fixture: ReplayFixture) -> N
             api.get_census_exports,
             EXPORTS,
             "CH",
+            8,
             1697,
         ),
         (
@@ -460,29 +469,58 @@ async def test_get_customs_districts_exports(replay_fixture: ReplayFixture) -> N
             api.get_census_re_exports,
             RE_EXPORTS,
             "IC",
+            8,
             13,
         ),
+        (
+            api.get_customs_districts_exports,
+            DISTRICT_EXPORTS,
+            api.get_census_exports,
+            EXPORTS,
+            "IC",
+            7,
+            123,
+        ),
+        (
+            api.get_customs_districts_imports,
+            DISTRICT_IMPORTS,
+            api.get_census_import,
+            "get_census_import",
+            "IC",
+            7,
+            133,
+        ),
+        (
+            api.get_customs_districts_re_exports,
+            DISTRICT_RE_EXPORTS,
+            api.get_census_re_exports,
+            RE_EXPORTS,
+            "IC",
+            7,
+            19,
+        ),
     ],
-    ids=["exports_CH", "re_exports_IC"],
+    ids=["exports_CH", "re_exports_IC", "exports_IC_July", "imports_IC_July", "re_exports_IC_July"],
 )
 async def test_district_records_add_up_to_the_census_record_of_their_code(
     replay_fixture: ReplayFixture,
-    wrapper: Callable[[str, int, int], Awaitable[Answer[list[CustomsDistrictExport]]]],
+    wrapper: Callable[[str, int, int], Awaitable[Answer[list[Any]]]],
     district_endpoint: str,
-    national: Callable[[str, int, int], Awaitable[Answer[list[CensusExport]]]],
+    national: Callable[[str, int, int], Awaitable[Answer[list[Any]]]],
     national_endpoint: str,
     partner_code: str,
+    month: int,
     count: int,
 ) -> None:
-    """As recorded for August 2026: over the districts, an HS10 code's records add up to
-    its record in the answer without districts, with the same unit ids. China's
+    """As recorded for July and August 2026: over the districts, an HS10 code's records add
+    up to its record in the answer without districts, with the same unit ids. China's
     customs-district exports are the size probe: 1,697 records in 31 districts, 422,882
     bytes as a fixture file."""
-    case = f"{partner_code}_2026_8"
+    case = f"{partner_code}_2026_{month}"
     route = replay_fixture(district_endpoint, case)
     replay_fixture(national_endpoint, case)
-    by_district = (await wrapper(partner_code, 2026, 8)).payload
-    by_code = {r.hs10_code: r for r in (await national(partner_code, 2026, 8)).payload}
+    by_district = (await wrapper(partner_code, 2026, month)).payload
+    by_code = {r.hs10_code: r for r in (await national(partner_code, 2026, month)).payload}
     assert len(by_district) == count
     totals: defaultdict[str, list[Decimal]] = defaultdict(lambda: [Decimal(0)] * 3)
     for r in by_district:

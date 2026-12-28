@@ -17,7 +17,7 @@ this file.
 | Documentation | https://apps.fas.usda.gov/opendatawebV2/, snapshotted in `docs/upstream/` |
 | Credentials | `DATA_GOV_API_KEY` from the environment, sent as the `X-Api-Key` header by the `Gateway` of `xippios.usda.fas`, the shared package of the FAS sources (`_client.auth` is `gateway.auth`); the key is api.data.gov's, shared by every package that reads it (sdk-core ADR-0032) |
 | Rate limit | 60 requests per minute, burst 1; a self-imposed pace: upstream documents no per-second or per-minute limit (sdk-core ADR-0033); enforced client-side in `_client.py`. The hourly quota is the gateway's, 1,000 requests per rolling hour for the key (`x-ratelimit-limit` on every keyed answer recorded), shared by every package on the key: one `QuotaPolicy` per process, `Gateway.policy` of `xippios.usda.fas`, which once the quota is spent waits within 30 s or refuses before sending, a refusal that says `quota spent` and speaks for `api.data.gov` (sdk-core ADR-0032, sdk-core ADR-0033, sdk-core ADR-0037) |
-| Response cache | core's `MemoryCache` with a lifetime per path prefix, `LIFETIMES` in `_client.py`, for every answer, by the maintainer's decision of 2026-11-26 (https://github.com/xippios/sdk-usda-gats/issues/57, part 7; sdk-core ADR-0061, decisions 9 and 11): core's default of 300 s for every path, so that a narrower filter on an answer already read and the next rows of a cut tool send no request; the two Census release-date lists for an hour, since every Census data task reads its flow's list first; every UN Trade answer, its data and its two release-date lists, for a day, since that feed is frozen; and the HS10 commodities list for a day. `cache_max_bytes` is 16 MiB, twice core's default of 8 MiB, because the HS10 list, 7,592,916 bytes as recorded, sits 9.5 % under the default and would silently stop being cached if a refresh grew it past (sdk-core ADR-0040, decision 3); `tests/test_client.py` fails once the recorded list passes 75 % of the bound. A larger answer, as one UN Trade reporter-year can be, is not stored, so a tool whose answer can pass the bound takes no paged cap: the UN Trade data tools, the three customs-district tools, whose month no list bounds under it, and the series |
+| Response cache | core's `MemoryCache` with a lifetime per path prefix, `LIFETIMES` in `_client.py`, for every answer, by the maintainer's decision of 2026-11-26 (https://github.com/xippios/sdk-usda-gats/issues/57, part 7; sdk-core ADR-0061, decisions 9 and 11): core's default of 300 s for every path, so that a narrower filter on an answer already read and the next rows of a cut tool send no request; the two Census release-date lists for an hour, since every Census data task reads its flow's list first; every UN Trade answer, its data and its two release-date lists, for a day, since that feed is frozen; and the HS10 commodities list for a day. `cache_max_bytes` is 16 MiB, twice core's default of 8 MiB, because the HS10 list, 7,592,916 bytes as recorded, sits 9.5 % under the default and would silently stop being cached if a refresh grew it past (sdk-core ADR-0040, decision 3); `tests/test_client.py` fails once the recorded list passes 75 % of the bound. A larger answer, as one UN Trade reporter-year can be, is not stored, so a tool whose answer can pass the bound takes no paged cap: the UN Trade data tools, the three customs-district month tools, whose answer no list bounds under it, and the series |
 | Write tools | no, this package is read-only |
 | Depends on | `xippios-usda-fas~=0.1.0`, key `DATA_GOV_API_KEY`: a source package's task layer and its models only, never `api/` or `_client`, and this package's servers serve its own tasks, so an agent that wants that source's tools runs its server (sdk-core ADR-0021); a publisher's shared package's public names (sdk-core ADR-0065 decision 3). The package takes from it the api.data.gov gateway, `Gateway` and `API_KEY_ENV`, for `_client.py`, `REMAINING_HEADER` for the reference script, and the kit of the FAS portal, `Portal` and `shell_text` of `xippios.usda.fas.portal`, for the snapshot script (sdk-core ADR-0021, decision 6) |
 
@@ -84,17 +84,18 @@ holds what the package does with it; `_client.classify` maps nothing of GATS's o
   reporter-year that the flow's list lacks at or before its latest year, answers the empty
   list with a note that names what the list holds and sends no data request (sdk-core
   ADR-0061, decision 6; https://github.com/xippios/sdk-usda-esr/issues/88#issuecomment-7193147010).
-- Six tasks read another flow's release list, since upstream publishes none for their data:
+- Nine tasks read another flow's release list, since upstream publishes none for their data:
   `get_census_reexports` and `get_census_reexport_series` the Census exports list, the three
-  customs-district tasks the Census list of their flow, and `get_un_reexports` the UN Trade
-  exports list. They leave `meta.vintage` and `meta.published_at` empty, as each docstring
-  says (sdk-core ADR-0060, decisions 2 and 8), and keep refusing every month or reporter-year
-  that the list lacks, the refusal naming the list read and the assumption that it holds for
-  their data (the maintainer's decision of 2026-11-26,
+  customs-district month tasks and the three customs-district series the Census imports list
+  for imports and the Census exports list for exports and re-exports, and `get_un_reexports`
+  the UN Trade exports list. They leave `meta.vintage` and `meta.published_at` empty, as each
+  docstring says (sdk-core ADR-0060, decisions 2 and 8), and keep refusing every month or
+  reporter-year that the list lacks, the refusal naming the list read and the assumption that
+  it holds for their data (the maintainer's decision of 2026-11-26,
   https://github.com/xippios/sdk-usda-gats/issues/57, part 6).
 - `meta.vintage` of `get_census_exports`, `get_census_imports`, `get_un_exports`,
-  `get_un_imports` and the exports and imports series is the `releaseTimeStamp` of the month
-  or reporter-year in its list as upstream states it, the series' the newest among its
+  `get_un_imports` and the Census exports and imports series is the `releaseTimeStamp` of the
+  month or reporter-year in its list as upstream states it, the series' the newest among its
   months, and `meta.published_at` that time parsed, naive, with `meta.published_at_naive`
   set (sdk-core ADR-0041, decision 2): a release list records each month's latest release
   alone, so the vintage names the release that last revised the figures. That of
@@ -103,7 +104,7 @@ holds what the package does with it; `_client.classify` maps nothing of GATS's o
   `get_un_release_dates` leaves both empty and takes no `since`, since the list of a frozen
   feed is no single release (sdk-core ADR-0041, decision 10).
 - Which unit field goes with each quantity and the currency of each value are not settled:
-  the descriptions, the record docstrings and the README keep their words on both, and the 19
+  the descriptions, the record docstrings and the README keep their words on both, and the 22
   tests of `tests/test_texts.py` that ask for them stay strictly marked to fail until the
   comparison with the Census Bureau's figures stands, which waits for a Census key, since the
   Census API redirects a data request without one (`docs/upstream/OBSERVED.md`, "No Census
@@ -111,8 +112,8 @@ holds what the package does with it; `_client.classify` maps nothing of GATS's o
   https://github.com/xippios/sdk-usda-gats/issues/26).
 - Over MCP the three Census month tools without a district and the four tools whose answer a
   packaged list or the cache holds take a paged cap, the series keep their newest rows, and
-  the three customs-district tools and the UN Trade data tools stay unpaged, since no list
-  bounds a district month under the cache's bound and one reporter-year can pass it
+  the three customs-district month tools and the UN Trade data tools stay unpaged, since no
+  list bounds a district month under the cache's bound and one reporter-year can pass it
   (`tasks.MCP_CAPS`; sdk-core ADR-0061, decision 9).
 
 ## Layout
@@ -152,7 +153,7 @@ them, and the second the values a failed `assert` compares. A live test asserts 
 and counts, never on a raw payload. The Census tests ask for the newest month of their
 flow's release list, so a month just released is asked for the night after, and three tests
 send through the `api/` wrappers the requests that the argument checks rest on. The
-docstring of `tests/test_live.py` says what a run sends, 26 requests where the client's
+docstring of `tests/test_live.py` says what a run sends, 29 requests where the client's
 cache answers the repeated reads, and core's plugin prints the count at its end as
 `requests sent by the live run: <n>`.
 

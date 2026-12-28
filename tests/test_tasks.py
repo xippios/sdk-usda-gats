@@ -2554,8 +2554,9 @@ async def test_the_reexport_series_tool_end_to_end(
     replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
 ) -> None:
     """Iceland's re-exports over July and August 2026, 31 rows, arrive whole and in month
-    order. No recorded re-export slice reaches the cap, so the cut is shown on the other
-    two series tools; this tool carries the same note."""
+    order. No recorded re-export slice reaches the cap, so the cut is shown on the other two
+    Census series tools, ``usda_gats_get_census_export_series`` and
+    ``usda_gats_get_census_import_series``; this tool carries the same note."""
     replay_fixture(EXPORT_RELEASES, "all")
     data = _replay_months(respx_mock, RE_EXPORTS, *IC_MONTHS)
     arguments: dict[str, object] = {

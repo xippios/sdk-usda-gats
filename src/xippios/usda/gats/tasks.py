@@ -444,9 +444,10 @@ July and August 2026 are cut already, with ``DISTRICT_SERIES_NOTE``, which names
 ``customs_district_id`` as well.
 ``get_census_release_dates`` keeps the default bounds with a note of its own,
 ``RELEASE_DATES_NOTE``: 716 months, newest first, of which the newest 200 arrive, 202608
-back to 201001 as recorded, 16 years and 8 months; the note names its one filter,
+back to 201001 as recorded, 16 years and 8 months; the note names its two filters,
 ``statistical_year_month``, which keeps one year's months, twelve at most, so any year
-fits, or one month. The UN Trade data tools keep the default bounds too, with a note naming
+fits, or one month, and ``since``, which keeps the months released after an earlier call's
+vintage. The UN Trade data tools keep the default bounds too, with a note naming
 their two filters, ``partner_country_code`` and ``hs6_code``: one reporter-year is one record per
 partner and HS6 code, about 240 bytes each, so 200 rows arrive within 64 KB; 3,980
 records for Iceland's 2019 exports, 23,396 (about 5.2 MB) for its imports, 75,919

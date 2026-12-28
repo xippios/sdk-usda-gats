@@ -1660,9 +1660,9 @@ async def test_the_release_dates_tool_says_its_rows_are_the_newest_months(
 ) -> None:
     """The exports release list, 716 months, over MCP: cut at the default 200 rows, with a
     note of its own that says the rows shown are the newest months and names the tool's
-    one filter, ``statistical_year_month``, and a paged cap: the client's cache keeps the list
-    for an hour, so ``offset`` answers the next months without a request (sdk-core
-    ADR-0047, ADR-0061, decision 9)."""
+    two filters, ``statistical_year_month`` and ``since``, and a paged cap: the client's cache
+    keeps the list for an hour, so ``offset`` answers the next months without a request
+    (sdk-core ADR-0047, ADR-0061, decision 9)."""
     route = replay_fixture(EXPORT_RELEASES, "all")
     payload = await mcp_call(server, "usda_gats_get_census_release_dates", {"product_type": "X"})
     assert len(payload["data"]) == 200
@@ -1677,7 +1677,9 @@ async def test_the_release_dates_tool_says_its_rows_are_the_newest_months(
         f"showing 200 of 716 rows (cap: 200 rows or 65536 bytes); {RELEASE_DATES_NOTE}; "
         "continue with offset=200"
     )
-    assert "statistical_year_month" in payload["note"], "the note names the tool's one filter"
+    assert "statistical_year_month" in payload["note"], (
+        "the note names the tool's two filters, statistical_year_month and since"
+    )
     after = await mcp_call(
         server, "usda_gats_get_census_release_dates", {"product_type": "X", "offset": 200}
     )
@@ -2554,8 +2556,9 @@ async def test_the_reexport_series_tool_end_to_end(
     replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
 ) -> None:
     """Iceland's re-exports over July and August 2026, 31 rows, arrive whole and in month
-    order. No recorded re-export slice reaches the cap, so the cut is shown on the other
-    two series tools; this tool carries the same note."""
+    order. No recorded re-export slice reaches the cap, so the cut is shown on the other two
+    Census series tools, ``usda_gats_get_census_export_series`` and
+    ``usda_gats_get_census_import_series``; this tool carries the same note."""
     replay_fixture(EXPORT_RELEASES, "all")
     data = _replay_months(respx_mock, RE_EXPORTS, *IC_MONTHS)
     arguments: dict[str, object] = {

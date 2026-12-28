@@ -5,12 +5,15 @@ each quantity and the currency of ``value``, or say "unknown" in that word
 (https://github.com/xippios/sdk-usda-gats/issues/26); a dated report under ``docs/reports/``
 sets the Census Bureau's figures beside the recorded records, and ``docs/upstream/OBSERVED.md``
 notes each finding with its probe, the recordings of the parent and region codes among them
-(https://github.com/xippios/sdk-usda-gats/issues/25). Until the comparison stands, each test
-of it is marked to fail, strictly, so that the text that settles it lifts the mark.
+(https://github.com/xippios/sdk-usda-gats/issues/25), and the count of the re-exports' codes
+that the recordings hold (https://github.com/xippios/sdk-usda-gats/issues/107). Until the
+comparison stands, each test of it is marked to fail, strictly, so that the text that settles
+it lifts the mark.
 """
 
 import importlib.util
 import inspect
+import json
 import re
 import sys
 from pathlib import Path
@@ -19,6 +22,7 @@ from types import ModuleType
 import pytest
 from xippios.core import UpstreamModel
 from xippios.core.mcp.server import _description
+from xippios.core.testing import load_fixture
 
 from xippios.usda.gats import tasks
 from xippios.usda.gats.models import (
@@ -93,6 +97,12 @@ RECORDINGS = [
     "get_census_exports/16_2026_8.json",
 ]
 """The recordings of the parent and region codes, under ``tests/fixtures/``."""
+
+RE_EXPORTS = ("get_census_re_exports", "get_customs_districts_re_exports")
+"""The wrappers whose recorded answers hold re-exports by HS10 code."""
+
+COMMODITIES = "get_commodities/all.json"
+"""The recorded HS10 list, which the package does not ship."""
 
 AGGREGATES = (
     "aggregate of its children",
@@ -216,6 +226,35 @@ def test_the_observed_notes_name_each_probe() -> None:
     text = OBSERVED.read_text(encoding="utf-8")
     assert "api.census.gov" in text
     assert [name for name in RECORDINGS if f"tests/fixtures/{name}" not in text] == []
+
+
+def recorded(name: str) -> list[dict[str, object]]:
+    """The records of the answer recorded as ``name`` under ``tests/fixtures/``."""
+    records: list[dict[str, object]] = json.loads(load_fixture(FIXTURES / name).response.body)
+    return records
+
+
+def test_the_note_on_the_re_exports_codes_counts_the_recordings() -> None:
+    """The note "The re-exports' codes are export codes" names every recorded re-export answer
+    as a sample and gives the number of distinct HS10 codes they hold, each listed under
+    product type ``"X"`` in the recorded HS10 list, so a further recording asks for the note
+    again (https://github.com/xippios/sdk-usda-gats/issues/107)."""
+    answers = [
+        path.relative_to(FIXTURES).as_posix()
+        for wrapper in RE_EXPORTS
+        for path in (FIXTURES / wrapper).glob("*.json")
+    ]
+    codes = {record["hS10Code"] for name in answers for record in recorded(name)}
+    exports = {r["hS10Code"] for r in recorded(COMMODITIES) if r["productType"] == "X"}
+    assert codes - exports == set()
+    _, _, rest = OBSERVED.read_text(encoding="utf-8").partition(
+        "\n### The re-exports' codes are export codes\n"
+    )
+    said, _, probed = rest.partition("\n#")[0].partition("\nProbe: ")
+    assert sorted(re.findall(r"`tests/fixtures/([^`]+)`", probed)) == sorted(
+        [*answers, COMMODITIES]
+    )
+    assert str(len(codes)) in re.findall(r"\b\d+\b", said)
 
 
 def test_no_text_takes_a_parent_for_the_sum_of_its_children() -> None:

@@ -163,15 +163,18 @@ Probe: 2026-10-25, `GATSData_GetCensusExportDataReleaseInfo` and
 
 ### The re-exports' codes are export codes
 
-Every HS10 code of the recorded re-export answers, 29 codes, stands under product type `"X"`
-in `GATSData_GetCommodities`.
+The recorded Census re-export answers, those by US customs district among them, hold 116
+distinct HS10 codes, counted over every re-export sample named below, and each code stands
+under product type `"X"` in `GATSData_GetCommodities`.
 
-Probe: 2026-10-26, `GATSData_GetCensusReExports`, `GATSData_GetCustomsDistrictsReExports`
-and `GATSData_GetCommodities`; samples
+Probe: 2026-10-26, 2026-12-04 and 2026-12-27, `GATSData_GetCensusReExports`,
+`GATSData_GetCustomsDistrictsReExports` and `GATSData_GetCommodities`; samples
 `tests/fixtures/get_census_re_exports/IC_2026_8.json`,
 `tests/fixtures/get_census_re_exports/IC_2026_7.json`,
 `tests/fixtures/get_customs_districts_re_exports/IC_2026_8.json` and
-`tests/fixtures/get_commodities/all.json`.
+`tests/fixtures/get_commodities/all.json`, recorded 2026-10-26,
+`tests/fixtures/get_census_re_exports/Y1_2026_8.json`, recorded 2026-12-04, and
+`tests/fixtures/get_customs_districts_re_exports/IC_2026_7.json`, recorded 2026-12-27.
 
 ### The UN Trade release lists end in 2019
 
@@ -326,7 +329,11 @@ Every answer to a valid key recorded carries `x-ratelimit-limit: 1000` and
 `x-ratelimit-remaining`, the 404s included, and `via` names api.data.gov's API Umbrella; no
 answer carries a header that says when the quota resets. No 429 was recorded for GATS.
 
-Probe: 2026-10-25 to 2026-10-28, every operation recorded; samples every fixture under
-`tests/fixtures/` but `tests/fixtures/get_regions/invalid_key.json`, among them
+Probe: 2026-10-25, 2026-10-26, 2026-10-28, 2026-12-04 and 2026-12-27, every operation
+recorded; samples every fixture under `tests/fixtures/` but
+`tests/fixtures/get_regions/invalid_key.json`, the eight recorded 2026-12-04 and the three
+recorded 2026-12-27 included, such as
 `tests/fixtures/get_census_exports/CH_2026_8.json` and
-`tests/fixtures/get_census_exports/month_0.json`.
+`tests/fixtures/get_census_exports/month_0.json`, recorded 2026-10-25,
+`tests/fixtures/get_census_exports/CK_2026_8.json`, recorded 2026-12-04, and
+`tests/fixtures/get_customs_districts_exports/IC_2026_7.json`, recorded 2026-12-27.

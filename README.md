@@ -332,9 +332,11 @@ release-date tools and the three Census month tools without a district take `off
 rows already shown, and answer the next rows from the packaged list or the client's cache
 without a request, the note of a cut answer naming the `offset` to continue with: all 777
 rows of exports to China in August 2026 arrive in four calls, the three after the first
-sending no request. The customs-district tools take no `offset`, since no list keeps their
-answer, one row per code and district, within the cache's 16 MiB, so their two filters
-narrow a cut answer. The UN
+sending no request. The three customs-district month tools take no `offset`, since no list
+keeps their answer, one row per code and district, within the cache's 16 MiB, so their two
+filters narrow a cut answer. The three customs-district series tools take none either, as no
+series tool does, since the months of a series together can pass those 16 MiB: the same two
+filters narrow a cut series, and so do fewer months. The UN
 Trade data tools name `partner_country_code` and `hs6_code` (one reporter-year is one row
 per partner and HS6 code, 3,980 rows for Iceland's 2019 exports), and
 `usda_gats_get_un_release_dates` names `reporter_code` and `statistical_year` (3,796

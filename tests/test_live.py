@@ -52,9 +52,10 @@ so a read that fails for good is sent again by each later test that reads it, wh
 stops at its first failed read: where every request fails, each of the 35 tests, the 5
 comparisons of the packaged lists among them, sends four attempts, 140 in all, as
 ``tests/test_live_count.py`` holds offline. An answer over the cache's 16 MiB is not stored,
-so a test that reads its path twice sends it twice; where every answer stays within it,
-whatever the answers' statuses and however long the run, no test sends more than four
-attempts for each path it reads, 61 paths over the 35 tests, so no run sends more than 244.
+so a test that reads its path twice sends it twice, but for the HS10 list, which the package
+keeps whatever its size; where every answer stays within it, whatever the answers' statuses and
+however long the run, no test sends more than four attempts for each path it reads, 61 paths
+over the 35 tests, so no run sends more than 244.
 
 Core's nightly comparison of the packaged lists fetches each list of ``LIVE_LISTS`` through
 its wrapper, one keyed call each, and fails on a code gone, new or changed, naming the codes
@@ -62,8 +63,8 @@ and never a record (sdk-core ADR-0055), the signal to run ``/refresh-reference-d
 tests of the five list tasks hold the reading alone, so a code that GATS added fails none of
 them. The tests record what they answered as test properties (``--junitxml`` shows them),
 never a key. Core's testing plugin prints the run's requests as ``requests sent by the live
-run: <n>``, every attempt counted, the count in the log of ``live.yml`` that
-``/release-prep`` cites.
+run: <n>``, every attempt counted: in the log of ``live.yml``, that line is the tests' part of
+the count a release cites (``/release-prep``).
 """
 
 import re

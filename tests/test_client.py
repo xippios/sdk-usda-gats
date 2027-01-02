@@ -60,6 +60,7 @@ from xippios.usda.gats._client import (
     config,
     gateway,
 )
+from xippios.usda.gats.params import PACKAGED_LISTS
 
 FIXTURES = Path(__file__).parent / "fixtures"
 REGIONS = "/api/gats/regions"
@@ -67,6 +68,8 @@ EXPORT_RELEASES = "/api/gats/census/data/exports/dataReleaseDates"
 IMPORT_RELEASES = "/api/gats/census/data/imports/dataReleaseDates"
 UN_EXPORT_RELEASES = "/api/gats/UNTrade/data/exports/dataReleaseDates"
 UN_IMPORT_RELEASES = "/api/gats/UNTrade/data/imports/dataReleaseDates"
+LIST_PATHS = [f"/api/gats/{name}" for name in PACKAGED_LISTS]
+"""The path of GATS's own list behind each packaged one, which is named after it."""
 
 
 def recorded(endpoint: str, case: str) -> httpx.Response:
@@ -197,8 +200,10 @@ def test_the_client_caches_every_answer_with_a_lifetime_per_prefix() -> None:
     maintainer's decision of 2026-11-26 (sdk-core ADR-0040, decision 3; ADR-0061, decision
     11): core's default of 300 seconds for every path, the two Census release-date paths for
     an hour, every UN Trade path, its data and its two release lists, for a day, the feed
-    being frozen, and the commodities path for a day. A body of up to 16 MiB is stored,
-    twice core's default."""
+    being frozen, the commodities path for a day, and the paths of the five lists that the
+    package ships for a day, which ``origin="upstream"`` of a list task asks (sdk-core ADR-0074,
+    decision 5). A body of up to 16 MiB is stored, twice core's default. ``test_lists.py`` reads
+    each of the five again within its day and after it."""
     assert config.cache is cache
     assert isinstance(cache, MemoryCache)
     assert config.cache_max_bytes == CACHE_MAX_BYTES == 16 * 1024 * 1024
@@ -221,6 +226,7 @@ def test_the_client_caches_every_answer_with_a_lifetime_per_prefix() -> None:
             IMPORT_RELEASES: RELEASE_DATES_TTL,
             UN_TRADE_PATH: UN_TRADE_TTL,
             COMMODITIES_PATH: COMMODITIES_TTL,
+            **dict.fromkeys(LIST_PATHS, 86400.0),
         }
     )
 
@@ -251,13 +257,14 @@ def _entry(stored_at: float) -> CachedResponse:
 
 def test_each_path_keeps_its_own_lifetime() -> None:
     """``LIFETIMES`` in a ``MemoryCache`` with a clock of its own: every path is stored. Ten
-    minutes on, the Census data and the packaged lists' paths have expired, core's 300
-    seconds; two hours on, the Census release list's entry too, while the UN Trade answers
-    and the commodities entry still answer; past a day, they have expired too."""
+    minutes on, the Census data have expired, core's 300 seconds, a customs-district month
+    among them, whose path begins as that of the list of districts does; two hours on, the
+    Census release list's entry too, while the UN Trade answers, the commodities entry and the
+    five packaged lists' still answer; past a day, they have expired too."""
     now = [1_000_000.0]
     store = MemoryCache(lifetimes=LIFETIMES, clock=lambda: now[0])
-    other = [*CENSUS_DATA, "/api/gats/countries", "/api/gats/HS6Commodities", REGIONS]
-    daily = [UN_EXPORT_RELEASES, *UN_DATA, COMMODITIES_PATH]
+    other = CENSUS_DATA
+    daily = [UN_EXPORT_RELEASES, *UN_DATA, COMMODITIES_PATH, *LIST_PATHS]
     keys = {
         path: cache_key("GET", httpx.URL(f"{BASE_URL}{path}"))
         for path in (EXPORT_RELEASES, *daily, *other)

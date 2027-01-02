@@ -4,6 +4,90 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/) (pre-1.0: breaking changes bump the minor).
 
+## [0.4.3] - 2027-01-02
+
+### Added
+
+- `list_regions`, `list_countries`, `list_hs6_commodities`, `list_units_of_measure` and
+  `list_customs_districts` take `origin`, keyword-only: `"packaged"`, the default, answers from the
+  list shipped with this version as before, without a request or a key, and `"upstream"` reads
+  GATS's own list in one request, kept for a day, so that a code that GATS added since shows, with
+  `meta.retrieved_at` the time of that read. Under `"upstream"` `list_countries` looks a
+  `region_code` that the packaged list lacks up in GATS's own regions, so one call sends at most 2
+  requests, and a `country_parent_code` in the countries that answer, and a code that GATS's list
+  lacks too is refused with `UnknownCode`.
+  (sdk-core ADR-0074, https://github.com/xippios/sdk-usda-gats/issues/41)
+
+### Changed
+
+- The docstring of `scripts/refresh_reference.py` says that the tasks check regions, country
+  codes, HS6 codes and customs districts against the packaged lists, where it named a check of
+  `params` that this version no longer has. The script fetches and writes as before.
+  (https://github.com/xippios/sdk-usda-gats/issues/134)
+- The README's paragraph of `live.yml` says what a run does where the upstream's gateway refuses
+  its runner: it skips the tests and starts again on a new runner, and ends red after the third
+  refusal in a row. (https://github.com/xippios/sdk-usda-gats/issues/126)
+- The package depends on `xippios-core~=0.5.6`, its extras likewise, where 0.4.2 of the package
+  took `~=0.5.0`, is updated to sdk-template v0.5.1, from v0.5.0, and applies conventions 1.35.
+  It calls `PackagedCodes.look_up`, `UnknownCode.from_live_list` and `ParsedKeep` of core, which
+  stand from 0.5.6 on, so an install that has an older core moves to 0.5.6 or later with this
+  version.
+  (https://github.com/xippios/sdk-template/releases/tag/v0.5.1,
+  https://github.com/xippios/sdk-usda-gats/issues/119)
+- The client keeps GATS's answer of `api.get_regions`, `api.get_countries`,
+  `api.get_hs6_commodities`, `api.get_units_of_measure` and `api.get_customs_districts` for a day,
+  where it kept it for 300 seconds, so that the list tasks under `origin="upstream"` read each list
+  once a day.
+  (sdk-core ADR-0074, https://github.com/xippios/sdk-usda-gats/issues/41)
+- The refusal of a `region_code` or a `country_parent_code` that the packaged list lacks names
+  `origin='upstream'`, by which `list_countries` looks a newer code up, and a list given as
+  `region_code`, which kept no country, is refused like any value that is no text. An answer of
+  `list_countries` without a record names the region it was asked for in `meta.names`, where it
+  named none.
+  (sdk-core ADR-0074, https://github.com/xippios/sdk-usda-gats/issues/41)
+- The refusal of an ISO or GENC code given for a partner, a reporter or a parent explains that
+  GATS's country codes are its own and names the GATS codes that it stands for and no other, so
+  `"CHN"` names `CH` (China) and no longer `CN` (Comoros), close by its letters alone. `closest` of
+  its `UnknownCode` is empty, where it held such codes, and nothing is sent for it, as before, but
+  the release list that a UN Trade task reads to rank a code that several countries share.
+  (sdk-core ADR-0074, https://github.com/xippios/sdk-usda-gats/issues/123)
+- The Census and UN Trade data tasks and `get_un_release_dates` look a partner, a reporter, a
+  customs district or a six-digit HS6 code that the packaged list lacks up in GATS's own list,
+  which the process keeps a day, so that a code that GATS added after this version was built is
+  admitted and named in `meta.names`, where 0.4.2 refused it. A code that GATS's list lacks too is
+  refused with `UnknownCode` as before, now naming the closest codes of GATS's list and the day it
+  was read, and the refusal of a period that GATS has not released names the list in which a newer
+  code was looked up. Each list is one request more, so one call sends at most 3 requests in the
+  Census month tasks, where it sent 2, 4 in the customs-district month tasks and the UN Trade data
+  tasks, where it sent 2, 2 in `get_un_release_dates`, where it sent 1, and, where a series sent
+  61 and 25 over MCP, 62 and 26 in the Census series and 63 and 27 in the customs-district series.
+  (sdk-core ADR-0074, https://github.com/xippios/sdk-usda-gats/issues/123,
+  https://github.com/xippios/sdk-usda-gats/issues/41)
+- `list_commodities` asks GATS again for an HS10 list that failed its model, where it repeated the
+  error for the rest of the day, and keeps a list that the client's cache does not hold, where each
+  call fetched it again. The parsed list is kept for a day in core's `ParsedKeep`, so a call after
+  the first sends, decodes and parses nothing.
+  (sdk-core ADR-0075, https://github.com/xippios/sdk-usda-gats/issues/44)
+- `list_commodities` refuses a `product_type` that no record carries with `UnknownCode`, a subclass
+  of the `InvalidRequestError` that it raised. The message names the day on which the list was read
+  and the closest types beside those that the records carry, and it says `Nothing was sent.` where
+  the list was kept from an earlier call. Over HTTP the status stays 422, and the problem's `type`
+  and `title` name `UnknownCode`.
+  (sdk-core ADR-0074, https://github.com/xippios/sdk-usda-gats/issues/44)
+- The package is tested with xippios-core 0.5.6 and xippios-usda-fas 0.1.1, where its tests ran
+  with 0.5.0 and 0.1.0, and no answer changes with them.
+  (https://github.com/xippios/sdk-usda-gats/issues/121)
+
+### Removed
+
+- `params.validate_partner_code`, `params.validate_reporter_code`, `params.validate_partner_month`
+  and `params.validate_hs6_code`: `params.validate_country_code("CH", "partner_code")` checks a
+  partner or a reporter against the packaged list, `params.validate_year` and
+  `params.validate_month` a month, and `params.validate_hs6_prefix` the form of an HS6 code, which
+  `params.HS6_CODES.check("hs6_code", "020130")` checks against the packaged list. The tasks look
+  a code that the packaged list lacks up in GATS's own.
+  (sdk-core ADR-0074, https://github.com/xippios/sdk-usda-gats/issues/123)
+
 ## [0.4.2] - 2026-12-28
 
 ### Added

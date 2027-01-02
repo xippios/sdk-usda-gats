@@ -64,14 +64,16 @@ len(this_year.data)  # 8: 202608 back to 202601; an unreleased or pre-1967 year 
 ```
 
 `partner_code` is GATS's own two-character code, not ISO (`"CH"` China, `"MX"` Mexico,
-`"JA"` Japan, `"IC"` Iceland), checked against the countries list packaged in `reference/`
-before any call, since GATS answers an unknown code with an empty list, as it answers a
-listed partner without trade. An unknown code is refused, naming close codes (an ISO or
-GENC code leads to its partner code first: `"CHN"` names `CH` before `CN`) or pointing to
-`list_countries` when none is close. Of the 26 codes
-GATS marks discontinued (`discontinuedOn`), the 7 that are no other code's parent hold no
+`"JA"` Japan, `"IC"` Iceland), checked against the countries list packaged in `reference/`,
+since GATS answers an unknown code with an empty list, as it answers a listed partner without
+trade. A code that the packaged list holds needs no request for the check. One that it lacks may
+be newer than the package, so GATS's own list is read for it, one request, and the process keeps
+it a day: a code of that list goes on and is named in `meta.names`, and one that it lacks too is
+refused, naming close codes or pointing to `list_countries` when none is close. An ISO or GENC
+code is refused without a request and leads to its partner code (`"CHN"` names `CH`). Of the 26
+codes GATS marks discontinued (`discontinuedOn`), the 7 that are no other code's parent hold no
 trade after their last month: a Census task answers such a month with an empty list and
-sends no request, its note in `meta.notes` naming the code's month, the listed codes of the
+requests no data, its note in `meta.notes` naming the code's month, the listed codes of the
 same name and the code's own parent where it has one. `"D1"` (Denmark) ended in 198712, so
 2026-08 answers `[]` with a note naming `9U` and `DA`, while 1987-06 is fetched. The other
 19 are parents, codes other records name as their `countryParentCode` (`"SZ"` Switzerland,
@@ -93,8 +95,9 @@ means no data, as for any listed partner without trade, and the package assumes 
 list for the region codes ("The region codes answer the empty list").
 
 The customs-district forms answer the same partner-month by US customs district, one
-record per district and HS10 code, and take `customs_district_id` too, checked against
-the packaged districts list (an unknown id names the nearest listed ones):
+record per district and HS10 code, and take `customs_district_id` too, checked as the partner
+is, against the packaged districts list and, for an id that it lacks, GATS's own (an id that
+both lack names the nearest listed ones):
 
 ```python
 from xippios.usda.gats import get_customs_district_imports
@@ -105,7 +108,9 @@ len(fillets.data)  # 13: fish fillets from Iceland through New York, of 51 in al
 
 Each data task makes two requests, a release list and the month, or fewer while the
 client's cache holds them: the list for an hour, the month for five minutes, so a
-narrower filter on a month already read sends no request. The imports forms check the
+narrower filter on a month already read sends no request. A partner or a district that the
+packaged list lacks adds one request for GATS's own list, unless the process read it that day.
+The imports forms check the
 imports list; the exports forms and the re-exports forms check the exports list, the
 latter by assumption, since upstream publishes no re-export release list. A month not
 released yet raises `NotFoundError` naming the latest released and saying that the
@@ -155,10 +160,11 @@ fish.meta.request  # the six arguments: partner_code, start_year, ..., hs10_code
 
 `get_census_export_series`, `get_census_import_series` and `get_census_reexport_series` take
 `partner_code` by position and `start_year`, `start_month`, `end_year`, `end_month` and
-`hs10_code`, which filters every month, by name. Everything is checked before the first
-request, the partner code for the start and for the end month; a start after the end, or a
-range longer than the ceiling in force, is refused, naming the ceiling. The months after the
-last of a discontinued code that is no other code's parent are passed over without a request
+`hs10_code`, which filters every month, by name. The arguments are checked before the first
+request, and a partner that the packaged list lacks is then looked up as for one month; a start
+after the end, or a range longer than the ceiling in force, is refused, naming the ceiling. The
+months after the last of a discontinued code that is no other code's parent are passed over
+without a request
 and named in a note (`"D1"` for 1987-06 to 1988-01 fetches the seven months to 198712),
 while a parent code passes for every month. The flow's release list is read once: a range
 with a month not released yet raises `NotFoundError` naming that month and the latest
@@ -191,17 +197,19 @@ row.date, row.customs_district_id, row.hs10_code  # "202607", 10, "0304410010"
 fillets.meta.vintage  # None: the release list read is another flow's
 ```
 
-They take the arguments of the series above and `customs_district_id`, by name and checked
-before the first request too, and both filters select records of every month's answer, so
-neither saves a request. As the month tasks by district, they read the release list of
+They take the arguments of the series above and `customs_district_id`, by name and checked as for
+one month, and both filters select records of every month's answer, so neither saves a request.
+As the month tasks by district, they read the release list of
 another flow, the imports series the Census imports list and the other two the Census exports
 list, refuse every month that it lacks, and leave `meta.vintage` and `meta.published_at`
 empty.
 
 **Pacing.** A series spends one keyed request per month, plus the release list unless
-the client's cache holds it, and sends them one after another at the client's pace of
-one request per second, never at once: 60 months take about a minute and up to 61 of
-the key's 1,000 requests per hour. A quota spent partway raises `RateLimitError`, naming the
+the client's cache holds it and GATS's own list for a partner or a district that the packaged
+one lacks, and sends them one after another at the client's pace of
+one request per second, never at once: 60 months take about a minute and up to 63 of
+the key's 1,000 requests per hour, 61 with packaged codes. A quota spent
+partway raises `RateLimitError`, naming the
 months answered before it, and none of the months is returned.
 
 ## UN Trade data
@@ -234,12 +242,13 @@ coverage = get_un_release_dates(ProductType.X, reporter_code="IC")
 `get_un_exports`, `get_un_imports` and `get_un_reexports` take `reporter_code` and `year`
 by position and two filters by name, applied after the one data request:
 `partner_country_code`, upstream's field that it reads (exact), and `hs6_code` (a full
-code from the packaged HS6 list, or a prefix of 1 to 5 digits). The
+code of the HS6 list, or a prefix of 1 to 5 digits). The
 records keep GATS's codes as the data carries them, older ones included: the UN data uses
 `AS` (Australia), `DA` (Denmark), `IT` (Italy), `NO` (Norway) and `NZ` (New Zealand) for
 later years, which the countries list marks discontinued in 1987, and never their
 successors of the same name (`A2`, `N3`, ...), as `docs/upstream/OBSERVED.md` notes. So the
-UN tasks check both country codes for membership in the packaged list only; the Census
+UN tasks check both country codes for membership only, in the packaged list and, for a code that
+it lacks, in GATS's own, as they check a full `hs6_code` in the HS6 lists; the Census
 tasks' discontinuation rule does not apply. An ISO or GENC code that several listed codes
 share is refused naming first the codes the flow's UN release list holds as reporters:
 `"AUS"` names `AS` before `A2`, `"FRA"` names `F1` before `FR`. The lists follow no rule
@@ -270,7 +279,9 @@ returns either list, one record per reporter and year, newest year first.
 
 Five GATS lists ship with the package under `reference/`, and their `list_*` tasks
 answer from them without a call; `meta.retrieved_at` is when the package fetched the
-list, and `meta.vintage` stays empty, since upstream gives the lists no version:
+list, and `meta.vintage` stays empty, since upstream gives the lists no version. They do not show
+a code that GATS added since, which the data tasks take all the same, once GATS's own list holds
+it:
 
 ```python
 from xippios.usda.gats import list_countries, list_hs6_commodities
@@ -346,13 +357,15 @@ returns the newest 200 months, more than sixteen years, with a note that says so
 `statistical_year_month`, which keeps one year's months or one month, `since`, which keeps
 the months released after an earlier call's vintage, and `offset`. Every
 answer names its codes in `meta.names`, the partners, reporters, districts, HS6 codes and
-units, from the packaged lists, and those it was asked for too, so an answer without rows
-names them. `--http` serves streamable HTTP instead of stdio.
+units, from the packaged lists, a newer code that the call looked up from GATS's own, and those
+it was asked for too, so an answer without rows names them. `--http` serves streamable HTTP
+instead of stdio.
 
 `--series-months MONTHS` sets the most months one series tool call spans, a whole number
-from 1 to 60. The server starts with 24: two years, up to 25 requests, one per month and
-the release list unless the client keeps it, about 25 seconds at the client's pace of one
-request per second. The Python API and the HTTP router allow 60, five years, up to 61
+from 1 to 60. The server starts with 24: two years, up to 27 requests, one per month,
+the release list unless the client keeps it, and GATS's own lists of countries and of customs
+districts for codes that the packaged ones lack, about 27 seconds at the client's pace of one
+request per second. The Python API and the HTTP router allow 60, five years, up to 63
 requests and about a minute (`tasks.SERIES`, core's `Ceiling`). A longer range is refused
 before any request, with a message that names the ceiling in force and, below 60,
 `--series-months`, and says that nothing was sent; a value outside 1 to 60 stops the
@@ -395,10 +408,10 @@ server, per process.
 | `GATSData_GetUNTradeImportDataReleaseInfo` (`UNTrade/data/imports/dataReleaseDates`) | `get_un_release_dates("M", *, reporter_code=None, statistical_year=None)`; read by the UN imports task too | `usda_gats_get_un_release_dates` | frozen, last release 2021-01-18 |
 | `GATSData_GetCommodities` (`commodities`) | `list_commodities(*, search=None, hs10_code=None, product_type=None)`, live, kept for a day | `usda_gats_list_commodities` | alpha |
 | `GATSData_GetRegions` (`regions`) | `list_regions()`, packaged as `reference/regions.json` | `usda_gats_list_regions` | alpha |
-| `GATSData_GetCountries` (`countries`) | `list_countries(*, region_code=None, search=None, country_parent_code=None)`, packaged as `reference/countries.json`, which checks the Census `partner_code` and the UN Trade `reporter_code` and `partner_country_code` filter | `usda_gats_list_countries` | alpha |
-| `GATSData_GetHS6Commodities` (`HS6Commodities`) | `list_hs6_commodities(*, search=None, hs6_code=None)`, packaged as `reference/HS6Commodities.json`, which checks a six-digit UN Trade `hs6_code` | `usda_gats_list_hs6_commodities` | alpha |
+| `GATSData_GetCountries` (`countries`) | `list_countries(*, region_code=None, search=None, country_parent_code=None)`, packaged as `reference/countries.json`, which checks the Census `partner_code` and the UN Trade `reporter_code` and `partner_country_code` filter; the data tasks and `get_un_release_dates` read the operation for a code that the file lacks | `usda_gats_list_countries` | alpha |
+| `GATSData_GetHS6Commodities` (`HS6Commodities`) | `list_hs6_commodities(*, search=None, hs6_code=None)`, packaged as `reference/HS6Commodities.json`, which checks a six-digit UN Trade `hs6_code`; the UN Trade data tasks read the operation for a code that the file lacks | `usda_gats_list_hs6_commodities` | alpha |
 | `GATSData_GetUnitsOfMeasure` (`unitsOfMeasure`) | `list_units_of_measure()`, packaged as `reference/unitsOfMeasure.json`; `enums.UnitOfMeasureId` | `usda_gats_list_units_of_measure` | alpha |
-| `GATSData_GetCustomsDistricts` (`customsDistricts`) | `list_customs_districts()`, packaged as `reference/customsDistricts.json`, which checks `customs_district_id` | `usda_gats_list_customs_districts` | alpha |
+| `GATSData_GetCustomsDistricts` (`customsDistricts`) | `list_customs_districts()`, packaged as `reference/customsDistricts.json`, which checks `customs_district_id`; the customs-district tasks read the operation for an id that the file lacks | `usda_gats_list_customs_districts` | alpha |
 
 All nineteen operations of the snapshot (`docs/upstream/`) are wrapped by twenty-three
 tasks, on xippios-core 0.5.x (`~=0.5.0`) and xippios-usda-fas 0.1.x (`~=0.1.0`): six Census

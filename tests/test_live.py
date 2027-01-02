@@ -28,7 +28,8 @@ Three tests send through the ``api/`` wrappers, which check nothing, the request
 argument checks rest on, as ``docs/upstream/OBSERVED.md`` notes them: the unknown partner
 ``ZZ`` of the Census exports, which GATS answers with ``[]`` as it answers a listed partner
 without trade, month 13 of the Census exports, an empty HTTP 404, and the unknown reporter
-``ZZ`` of the UN Trade exports, ``[]``. The tasks refuse all three before any request.
+``ZZ`` of the UN Trade exports, ``[]``. The tasks send none of the three: they refuse month 13
+before any request, and ``ZZ`` once GATS's own countries list, read for it, lacks it too.
 
 The run sends 29 requests where the client's cache answers the repeated reads, the tests
 sharing it: the 2 Census release lists, kept for an hour; 7 Census months, the exports,
@@ -81,7 +82,7 @@ from xippios.usda.gats.params import (
     HS6_CODES,
     REGIONS,
     UNITS,
-    validate_partner_code,
+    validate_country_code,
 )
 
 LIVE_LISTS = {  # each packaged list compared, by its file reference/<name>.json
@@ -95,7 +96,7 @@ NO_LIVE_LIST: dict[str, str] = {}  # every packaged list is compared
 
 pytestmark = [pytest.mark.live, pytest.mark.anyio]
 
-PARTNER = validate_partner_code("IC")  # Iceland, in the packaged countries list
+PARTNER = validate_country_code("IC", "partner_code")  # Iceland, in the packaged countries list
 UNKNOWN = "ZZ"
 """A code that the packaged countries list lacks, the probes' partner and reporter."""
 NEW_YORK = 10
@@ -486,8 +487,9 @@ async def test_an_unknown_partner_answers_the_empty_list_live(
     record_property: Callable[[str, object], None],
 ) -> None:
     """``ZZ`` through the exports wrapper in the exports list's newest month: GATS answers
-    ``[]``, as for a listed partner without trade, which is why ``params`` refuses a code the
-    countries list lacks before any request ("An unknown code answers the empty list")."""
+    ``[]``, as for a listed partner without trade, which is why a task refuses a code that the
+    countries list lacks, the packaged one and GATS's own, before any data request ("An unknown
+    code answers the empty list")."""
     assert UNKNOWN not in _listed(COUNTRIES)
     year, month = await _newest(ProductType.X)
     answer = await api.get_census_exports(UNKNOWN, year, month)
@@ -511,8 +513,8 @@ async def test_an_unknown_reporter_answers_the_empty_list_live(
     record_property: Callable[[str, object], None],
 ) -> None:
     """``ZZ`` through the UN Trade exports wrapper for 2019: GATS answers ``[]``, as for a
-    reporter-year without a release, which is why ``params`` refuses a code the countries list
-    lacks before any request."""
+    reporter-year without a release, which is why a task refuses a code that the countries list
+    lacks, the packaged one and GATS's own, before any data request."""
     assert UNKNOWN not in _listed(COUNTRIES)
     answer = await api.get_un_trade_exports(UNKNOWN, str(UN_YEAR))
     assert answer.payload == []

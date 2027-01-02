@@ -673,8 +673,8 @@ async def test_the_partner_code_is_quoted_into_the_path(
 ) -> None:
     """A slash in the partner code is sent as ``%2F``, so it stays one path segment.
 
-    No GATS code holds a slash, and a task refuses one before any call
-    (``params.validate_partner_code``); this checks the wrapper alone, so the route answers
+    No GATS code holds a slash, and a task refuses one that neither the packaged list nor GATS's
+    own holds before it asks for data; this checks the wrapper alone, so the route answers
     ``[]`` and no fixture is needed. respx matches the decoded path, which an unquoted
     slash would match too: ``sent_urls`` is what shows the quoting. NOT RECORDED here:
     GATS's recorded empty answer, ``[]``, served at a path no recording holds, for a test

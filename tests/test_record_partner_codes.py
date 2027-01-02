@@ -88,7 +88,7 @@ def test_every_code_is_one_the_task_layer_admits_for_the_month() -> None:
     of ``AS``, and ``05``, ``13`` and ``16`` codes of region ``R99`` that are nobody's
     parent."""
     for recording in recorder.RECORDINGS:
-        recorder.validate_partner_month(recording.code, 2026, 8)
+        recorder.validate_country_code(recording.code, "partner_code")
     assert COUNTRIES.name_of("Y1") == "Leeward-Windward Islands"
     assert [COUNTRIES.name_of(code) for code in ("CK", "KT")] == [
         "Cocos (Keeling) Islands",

@@ -27,9 +27,10 @@ every UN Trade answer, its data and its two release-date lists, for a day, since
 Trade feed is frozen (both lists end with statistical year 2019, last released on
 2021-01-18: ``docs/upstream/OBSERVED.md``, "The UN Trade release lists end in 2019"); and
 the HS10 commodities list for a day, 7.6 MB that
-``tasks.list_commodities`` fetches whole for every search. It stores a body of up to
-``CACHE_MAX_BYTES``, 16 MiB, twice core's default, so that the HS10 list stays cached when
-it grows; a larger answer, as India's 2016 UN Trade exports of about 17 MB, is not stored.
+``tasks.list_commodities`` reads whole, and whose parsed records ``api.get_commodities``
+keeps beside the cache for the same day. It stores a body of up to ``CACHE_MAX_BYTES``,
+16 MiB, twice core's default, so that the HS10 list stays cached when it grows; a larger
+answer, as India's 2016 UN Trade exports of about 17 MB, is not stored.
 
 GATS's own answers to an unknown partner, a month out of range or a month without data
 are not mapped here: what they are is noted in ``docs/upstream/OBSERVED.md`` under "Empty
@@ -116,8 +117,8 @@ COMMODITIES_PATH = "/api/gats/commodities"
 """``GATSData_GetCommodities``, the HS10 commodities list, cached for ``COMMODITIES_TTL``.
 
 One answer of 24,936 records and about 7.6 MB of JSON, the largest in the family, which
-``tasks.list_commodities`` fetches whole and filters itself; from the cache a search costs
-no request for a day.
+``tasks.list_commodities`` fetches whole and filters itself. ``api.get_commodities`` keeps
+the parsed records for the same day, so a search after the first costs no request.
 """
 
 DEFAULT_TTL = 300.0
@@ -150,7 +151,7 @@ the list was fetched.
 """
 
 COMMODITIES_TTL = 86400.0
-"""Seconds the cached HS10 commodities list answers: one day.
+"""Seconds the HS10 commodities list answers, from the cache and parsed: one day.
 
 The list names codes, their start months and their units, which change with the HS
 revisions and Census's schedule changes, not from hour to hour; a day keeps a code added
@@ -165,7 +166,8 @@ Core's default is 8 MiB, and a source that caches a larger answer raises the bou
 says why (sdk-core ADR-0040, decision 3). The HS10 commodities list was 7,592,916 bytes as
 recorded on 2026-10-26 (``tests/fixtures/get_commodities/all.json``), 795,692 bytes
 (9.5 %) under the default: a refresh upstream that grew it past 8 MiB would silently stop
-the day's cache, and every ``tasks.list_commodities`` search would fetch the 7.6 MB again.
+the day's cache, the ground on which the tool of ``tasks.list_commodities`` pages (sdk-core
+ADR-0061, decision 9), though the parsed records would still be kept (sdk-core ADR-0075).
 16 MiB leaves it room to double; the release-date lists, about 81 KB and 400 KB, are far
 below either bound.
 """

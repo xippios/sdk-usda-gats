@@ -280,7 +280,8 @@ async def test_the_commodities_list_lands_in_the_daily_cache(
     replay_fixture: ReplayFixture,
 ) -> None:
     """Through the real client: the commodities answer and a release list are stored, and
-    the second commodities call sends nothing and carries the entry's stored time."""
+    the second commodities call, which the wrapper's kept list answers, sends nothing and
+    carries the time of the read that brought the list, the entry's stored time."""
     commodities = replay_fixture("get_commodities", "all")
     replay_fixture("get_census_export_data_release_info", "all")
     first = (await api.get_commodities()).payload

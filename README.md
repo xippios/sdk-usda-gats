@@ -166,14 +166,14 @@ after the end, or a range longer than the ceiling in force, is refused, naming t
 months after the last of a discontinued code that is no other code's parent are passed over
 without a request
 and named in a note (`"D1"` for 1987-06 to 1988-01 fetches the seven months to 198712),
-while a parent code passes for every month. The flow's release list is read once: a range
-with a month not released yet raises `NotFoundError` naming that month and the latest
-released, rather than returning the months that are, and the Census exports and imports
-series pass over the months before January 1967 in a note, while the Census re-exports series
-refuses every month the list lacks. `meta.vintage` of the Census exports and imports series
-is the newest release time among the range's months, which across Census's annual revision
-can be an earlier month's than the end month's (2025-12 to 2026-02 gives December's revised
-`2026-06-24T08:00:00`); `get_census_release_dates` has each month's own.
+while a parent code passes for every month. One release list is read once, for the re-exports
+that of the exports: a range with a month not released yet raises `NotFoundError` naming that
+month and the latest released, rather than returning the months that are, and the Census
+exports and imports series pass over the months before January 1967 in a note, while the Census
+re-exports series refuses every month the list lacks. `meta.vintage` of the Census exports and
+imports series is the newest release time among the range's months, which across Census's annual
+revision can be an earlier month's than the end month's (2025-12 to 2026-02 gives December's
+revised `2026-06-24T08:00:00`); `get_census_release_dates` has each month's own.
 
 `get_customs_district_export_series`, `get_customs_district_import_series` and
 `get_customs_district_reexport_series` answer the same range by US customs district, one

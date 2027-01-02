@@ -21,8 +21,8 @@ Core's response cache keeps every answer, by the maintainer's decision of 2026-1
 one ``MemoryCache`` with a lifetime per path prefix, ``LIFETIMES`` (sdk-core ADR-0040,
 decision 3; ADR-0061, decisions 9 and 11): core's default of 300 seconds for every path, so that a
 narrower filter on an answer already read and the next rows of a cut tool send no request;
-the two Census release-date lists for an hour, since every Census data task fetches its
-flow's list before the data and would otherwise cost two requests against the hourly quota;
+the two Census release-date lists for an hour, since every Census data task reads one of them
+before the data and would otherwise spend a request of the hourly quota on it each time;
 every UN Trade answer, its data and its two release-date lists, for a day, since the UN
 Trade feed is frozen (both lists end with statistical year 2019, last released on
 2021-01-18: ``docs/upstream/OBSERVED.md``, "The UN Trade release lists end in 2019"); the
@@ -86,11 +86,11 @@ RELEASE_DATES_PATHS: frozenset[str] = frozenset(
 )
 """The two Census release-date lists, cached for ``RELEASE_DATES_TTL``, an hour.
 
-Each Census data task (``tasks.get_census_exports`` and the five others) first fetches its
-flow's list, ``GATSData_GetCensusExportDataReleaseInfo`` or
-``GATSData_GetCensusImportDataReleaseInfo``, to check that the month is released, so
-every task call would cost one extra request against api.data.gov's 1,000 per hour; from
-the cache it costs one per flow per ``RELEASE_DATES_TTL``. The six series tasks
+Each Census data task (``tasks.get_census_exports`` and the five others) reads one of the two
+before the data, ``GATSData_GetCensusExportDataReleaseInfo`` for the exports and the re-exports
+or ``GATSData_GetCensusImportDataReleaseInfo`` for the imports, to check that the month is
+released, so every task call would cost one extra request against api.data.gov's 1,000 per
+hour; from the cache it costs one per list per ``RELEASE_DATES_TTL``. The six series tasks
 (``tasks.get_census_export_series`` and the five others) read the list once for all
 their months. A list is one record per
 statistical month and changes only when a month is released or revised: as recorded
@@ -106,9 +106,10 @@ UN_TRADE_PATH = "/api/gats/UNTrade"
 ``GATSData_GetUNTradeExports`` and its two siblings answer one reporter-year, and
 ``GATSData_GetUNTradeExportDataReleaseInfo`` and ``GATSData_GetUNTradeImportDataReleaseInfo``
 one record per reporter and statistical year, about 400 KB of JSON each. Each UN Trade data
-task (``tasks.get_un_exports`` and the two others) reads its flow's list before the data to
-check the reporter-year, and ``tasks.get_un_release_dates`` answers from it; from the cache
-a task costs one request per flow and one per reporter-year per ``UN_TRADE_TTL``. Both lists
+task (``tasks.get_un_exports`` and the two others) reads one of the two before the data, the
+re-exports the exports' one, to check the reporter-year, and ``tasks.get_un_release_dates``
+answers from them; from the cache a task costs one request per list and one per reporter-year
+per ``UN_TRADE_TTL``, beside the look-up of a code that the packaged lists lack. Both lists
 end with statistical year 2019 and their newest release is dated 2021-01-18, as the note
 "The UN Trade release lists end in 2019" of ``docs/upstream/OBSERVED.md`` has it: the feed
 is frozen, so a day's cache loses nothing an hour's would catch.

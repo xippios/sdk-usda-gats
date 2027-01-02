@@ -2638,7 +2638,17 @@ async def _listed[M: UpstreamModel](
 
 
 def _check_region(region_code: str, reason: str) -> None:
-    """Check a region against the packaged ``regions`` list, its refusal ending with ``reason``."""
+    """Check a region against the packaged ``regions`` list, its refusal ending with ``reason``.
+
+    A value that is no text is refused here, since core's ``check`` takes a list of codes too,
+    while ``list_countries`` compares one region.
+    """
+    if not isinstance(region_code, str):
+        raise InvalidRequestError(
+            'region_code must be one GATS region code as text, such as "R05" (North America), '
+            f"got {region_code!r}. Nothing was sent. {REGIONS_TASK} lists them.",
+            source=SOURCE,
+        )
     REGIONS.check(
         "region_code", region_code, otherwise=f"{REGIONS_TASK} lists them.", reason=reason
     )

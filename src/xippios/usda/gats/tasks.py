@@ -893,8 +893,9 @@ def _data_meta(
     imports, not of the data answered, so ``vintage`` and ``published_at`` stay empty
     (sdk-core ADR-0060, decisions 2 and 8); and for a month without data, which has no
     release. ``request`` holds the task's arguments, a filter left ``None`` left out by
-    ``ResultMeta``. ``retrieved_at`` is the oldest of the call's reads, as the client gives
-    each (conventions §4); ``notes`` say what no record does, a month without data.
+    ``ResultMeta``. ``retrieved_at`` is the older of two reads, the release list's and the
+    data's, as the client gives each (conventions §4), and a look-up of a code counts for
+    neither; ``notes`` say what no record does, a month without data.
     """
     published_at = None if release is None else release.release_time_stamp
     return ResultMeta(
@@ -2603,7 +2604,7 @@ async def list_countries_async(
     ``"CH"`` China, ``"MX"`` Mexico, ``"JA"`` Japan, ``"IC"`` Iceland; aggregates such as
     ``"01"`` Caribbean,nes have no GENC code. 26 carry a ``discontinued_on`` month. For
     the 7 that are no other record's ``country_parent_code``, a Census task answers a later
-    month with the empty list and a note, sending no request (``"D1"`` Denmark,
+    month with the empty list and a note, requesting no data (``"D1"`` Denmark,
     ``"198712"``); the 19 parents among them pass for every
     month (``"SZ"`` Switzerland, the parent of ``"SR"`` Switzerland and ``"LS"``
     Liechtenstein). ``meta.retrieved_at`` is when the package fetched the list

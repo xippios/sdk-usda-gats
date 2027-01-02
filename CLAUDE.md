@@ -17,7 +17,7 @@ this file.
 | Documentation | https://apps.fas.usda.gov/opendatawebV2/, snapshotted in `docs/upstream/` |
 | Credentials | `DATA_GOV_API_KEY` from the environment, sent as the `X-Api-Key` header by the `Gateway` of `xippios.usda.fas`, the shared package of the FAS sources (`_client.auth` is `gateway.auth`); the key is api.data.gov's, shared by every package that reads it (sdk-core ADR-0032) |
 | Rate limit | 60 requests per minute, burst 1; a self-imposed pace: upstream documents no per-second or per-minute limit (sdk-core ADR-0033); enforced client-side in `_client.py`. The hourly quota is the gateway's, 1,000 requests per rolling hour for the key (`x-ratelimit-limit` on every keyed answer recorded), shared by every package on the key: one `QuotaPolicy` per process, `Gateway.policy` of `xippios.usda.fas`, which once the quota is spent waits within 30 s or refuses before sending, a refusal that says `quota spent` and speaks for `api.data.gov` (sdk-core ADR-0032, sdk-core ADR-0033, sdk-core ADR-0037) |
-| Response cache | core's `MemoryCache` with a lifetime per path prefix, `LIFETIMES` in `_client.py`, for every answer, by the maintainer's decision of 2026-11-26 (https://github.com/xippios/sdk-usda-gats/issues/57, part 7; sdk-core ADR-0061, decisions 9 and 11): core's default of 300 s for every path, so that a narrower filter on an answer already read and the next rows of a cut tool send no request; the two Census release-date lists for an hour, since every Census data task reads its flow's list first; every UN Trade answer, its data and its two release-date lists, for a day, since that feed is frozen; and the HS10 commodities list for a day. `cache_max_bytes` is 16 MiB, twice core's default of 8 MiB, because the HS10 list, 7,592,916 bytes as recorded, sits 9.5 % under the default and would silently stop being cached if a refresh grew it past (sdk-core ADR-0040, decision 3); `tests/test_client.py` fails once the recorded list passes 75 % of the bound. A larger answer, as one UN Trade reporter-year can be, is not stored, so a tool whose answer can pass the bound takes no paged cap: the UN Trade data tools, the three customs-district month tools, whose answer no list bounds under it, and the series |
+| Response cache | core's `MemoryCache` with a lifetime per path prefix, `LIFETIMES` in `_client.py`, for every answer, by the maintainer's decision of 2026-11-26 (https://github.com/xippios/sdk-usda-gats/issues/57, part 7; sdk-core ADR-0061, decisions 9 and 11): core's default of 300 s for every path, so that a narrower filter on an answer already read and the next rows of a cut tool send no request; the two Census release-date lists for an hour, since every Census data task reads one of them before it asks for data, the re-exports tasks the exports' one; every UN Trade answer, its data and its two release-date lists, for a day, since that feed is frozen; the five lists that the package ships for a day, since their `list_*` tasks read GATS's own under `origin="upstream"` (sdk-core ADR-0074, decision 5); and the HS10 commodities list for a day, beside which core's `ParsedKeep` keeps its parsed records as long (`COMMODITIES` of `api/get_commodities.py`; sdk-core ADR-0075). `cache_max_bytes` is 16 MiB, twice core's default of 8 MiB, because the HS10 list, 7,592,916 bytes as recorded, sits 9.5 % under the default and would silently stop being cached if a refresh grew it past: the parsed records would still be kept, but the paged cap of its tool rests on the cache (sdk-core ADR-0040, decision 3; sdk-core ADR-0061, decision 9); `tests/test_client.py` fails once the recorded list passes 75 % of the bound. A larger answer, as one UN Trade reporter-year can be, is not stored, so a tool whose answer can pass the bound takes no paged cap: the UN Trade data tools, the three customs-district month tools, whose answer no list bounds under it, and the series |
 | Write tools | no, this package is read-only |
 | Depends on | `xippios-usda-fas~=0.1.0`, key `DATA_GOV_API_KEY`: a source package's task layer and its models only, never `api/` or `_client`, and this package's servers serve its own tasks, so an agent that wants that source's tools runs its server (sdk-core ADR-0021); a publisher's shared package's public names (sdk-core ADR-0065 decision 3). The package takes from it the api.data.gov gateway, `Gateway` and `API_KEY_ENV`, for `_client.py`, `REMAINING_HEADER` for the reference script, and the kit of the FAS portal, `Portal` and `shell_text` of `xippios.usda.fas.portal`, for the snapshot script (sdk-core ADR-0021, decision 6) |
 
@@ -40,8 +40,8 @@ holds what the package does with it; `_client.classify` maps nothing of GATS's o
   partner_country_code="US")`, `get_census_release_dates("X", statistical_year_month="2026")`,
   `get_census_release_dates("X", since="2026-09-03T08:00:00")`,
   `list_countries(region_code="R05")` and `list_countries(country_parent_code="AS")`.
-- No GATS operation takes a filter, so every filter selects records after the one request,
-  named after upstream's field that it reads (sdk-core ADR-0061, decision 2):
+- No GATS operation takes a filter, so every filter selects records after the fetch, named
+  after upstream's field that it reads (sdk-core ADR-0061, decision 2):
   `partner_country_code` reads `partnerCountryCode`, `statistical_year` `statisticalYear` and
   `country_parent_code` `countryParentCode`, each exactly, `statistical_year_month` is a
   prefix of `statisticalYearMonth`'s six digits, one year or one month, `hs10_code` and
@@ -49,18 +49,30 @@ holds what the package does with it; `_client.classify` maps nothing of GATS's o
   strictly later than the vintage it takes back, by core's `newer_than` with
   `params.validate_since`, which refuses a time with a zone, or a text that is no ISO date
   and time, before the request (conventions §4; sdk-core ADR-0061, decision 4). Two filters
-  refuse a value that no record carries rather than answer an empty list: a `region_code`
-  that the packaged regions list lacks, before any request, and a `product_type` that no
-  record of the HS10 list carries, once the list is read, naming the four it carries
-  (https://github.com/xippios/sdk-usda-gats/issues/31). A code is checked as the next item
-  says, and a prefix, a `search` or a year that matches no record answers the empty list:
+  refuse a value that no record carries rather than answer an empty list, by core's
+  `UnknownCode`: a `region_code` that the regions list lacks, and a `product_type` that no
+  record of the HS10 list carries, once the list is read, naming the day of that read, the
+  closest types and the four it carries (https://github.com/xippios/sdk-usda-gats/issues/31).
+  A code, the region's among them, is checked as the next item says, and a prefix, a `search`
+  or a year that matches no record answers the empty list:
   `list_hs6_commodities(hs6_code="9999")` and `get_census_release_dates("X",
   statistical_year_month="1966")`.
 - Empty means empty: an unknown code answers `[]` as a listed partner without trade does, so
-  `params` refuses one before the call by core's `check` of its packaged list (`UnknownCode`,
-  naming the closest codes, an ISO or GENC code leading to GATS's code first), and every
-  refusal before a request says `Nothing was sent.` A month 0 or 13 and a year that is no
-  number, which GATS answers with an empty 404, never reach it.
+  a task refuses one with `UnknownCode` before it asks for data. A code that the packaged
+  list holds costs no request. An ISO or GENC code is no code of GATS's own, so no list of
+  codes is read for it, and the refusal names the GATS codes that it stands for, by core's
+  hint (`tasks._check_country`). Any other code that the packaged list lacks is looked up in
+  GATS's own list, one request, and core keeps that list a day for the process: a code that it
+  holds goes on, named in `meta.names`, and one that it lacks too is refused, naming the day
+  of that read and the closest codes of GATS's list (`tasks._look_up_country`,
+  `tasks._look_up_district`, `tasks._look_up_hs6`; conventions §5; sdk-core ADR-0074;
+  https://github.com/xippios/sdk-usda-gats/issues/41). `list_countries` does the same for its
+  `region_code` (`tasks._look_up_region`) and its `country_parent_code` under
+  `origin="upstream"` alone, by which the five tasks of the packaged lists answer from GATS's
+  own. Under `"packaged"`, the default, it refuses such a code before any request, and the
+  refusal names `origin='upstream'`. Every check that sends nothing comes before the first
+  look-up, and every refusal before a request says `Nothing was sent.` A month 0 or 13 and a
+  year that is no number, which GATS answers with an empty 404, never reach it.
 - A parent code passes for every month, and so do the region codes `01` to `18`, for which
   the package assumes no member list. A parent answers under its own code, as recorded for
   August 2026: `Y1` through the exports, the imports, the re-exports and the customs-district
@@ -69,20 +81,24 @@ holds what the package does with it; `_client.classify` maps nothing of GATS's o
   sum of its children's; the region codes `01`, `05`, `13`, `16` and `18` answered the
   exports with the empty list (`docs/upstream/OBSERVED.md`, "A parent code answers under its
   own code" and "The region codes answer the empty list";
-  https://github.com/xippios/sdk-usda-gats/issues/25). A discontinued
-  code that is no other code's parent holds no trade after its `discontinuedOn`: every Census
-  task answers such a month with the empty list and `params.leaf_note`, sending no request,
-  the note keeping every word of the refusal it replaced, and a series passes the months over
-  in its note (the maintainer's decision of 2026-11-26,
+  https://github.com/xippios/sdk-usda-gats/issues/25). A code that the packaged list marks
+  discontinued and that is no other code's parent holds no trade after its `discontinuedOn`:
+  every Census task answers such a month with the empty list and `params.leaf_note`, sending
+  no request but the look-up of a customs district that the packaged list lacks, which the
+  note then names, the note keeping every word of the refusal it replaced, and a series passes
+  the months over in its note (the maintainer's decision of 2026-11-26,
   https://github.com/xippios/sdk-usda-gats/issues/57, part 7). The UN Trade tasks check their
-  codes for membership alone, since the UN data keeps codes discontinued in 1987.
+  codes for membership alone, in the packaged list and then in GATS's own, since the UN data
+  keeps codes discontinued in 1987.
 - GATS answers a month or a reporter-year it has not released with `[]`, so every data task
-  reads its flow's release list before the data (`tasks._release_of`, `tasks._un_release_of`).
+  reads a release list before the data (`tasks._release_of`, `tasks._un_release_of`).
   A period after the latest the list holds is refused with `NotFoundError` naming the latest,
   saying that the release list was read and no data requested (sdk-core ADR-0041, decision
-  6). A period GATS holds no data for, a Census month before 196701 or a UN Trade
-  reporter-year that the flow's list lacks at or before its latest year, answers the empty
-  list with a note that names what the list holds and sends no data request (sdk-core
+  6). Every refusal by a release list, those of the next item too, names each code of the call
+  that a packaged list lacks with the list of GATS's own in which it was looked up
+  (`tasks._looked_up`). A period GATS holds no data for, a Census month before 196701 or a UN
+  Trade reporter-year that the flow's list lacks at or before its latest year, answers the
+  empty list with a note that names what the list holds and sends no data request (sdk-core
   ADR-0061, decision 6; https://github.com/xippios/sdk-usda-esr/issues/88#issuecomment-7193147010).
 - Nine tasks read another flow's release list, since upstream publishes none for their data:
   `get_census_reexports` and `get_census_reexport_series` the Census exports list, the three
@@ -147,15 +163,18 @@ recordings again without a request.
 `.github/workflows/live.yml` runs the live tests nightly at 02:57 UTC, a time derived from
 the slug so that sources sharing a key never start together, and on demand; a pull request never runs them.
 Only its `uv run pytest -m live --tb=short --assert=plain` step sees the key, from the org secret `DATA_GOV_API_KEY`.
+A run whose runner the upstream's gateway refuses skips that step, and the workflow starts
+again as `README.md` says under Workflows. Such a run says nothing of the tests and is no
+live evidence of a release (`/release-prep`, step 3).
 Every live run takes `--tb=short --assert=plain`, since the log of `live.yml` is public:
 the first keeps a failing test's frame arguments out of it, a raw upstream payload among
 them, and the second the values a failed `assert` compares. A live test asserts on shapes
-and counts, never on a raw payload. The Census tests ask for the newest month of their
-flow's release list, so a month just released is asked for the night after, and three tests
-send through the `api/` wrappers the requests that the argument checks rest on. The
-docstring of `tests/test_live.py` says what a run sends, 29 requests where the client's
-cache answers the repeated reads, and core's plugin prints the count at its end as
-`requests sent by the live run: <n>`.
+and counts, never on a raw payload. The Census tests ask for the newest month of the
+release list that their task reads, so a month just released is asked for the night after, and
+three tests send through the `api/` wrappers the requests that the argument checks rest on.
+The docstring of `tests/test_live.py` says what a run of the tests sends, 29 requests where
+the client's cache answers the repeated reads, and core's plugin prints the count at its end
+as `requests sent by the live run: <n>`.
 
 ## Template updates
 

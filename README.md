@@ -470,6 +470,12 @@ its public log holds neither a failing test's arguments nor the values an assert
 It runs every night at 02:57 UTC and on demand, never on a pull request.
 Its pytest step alone is handed `XIPPIOS_LIVE_TESTS` and, each from the secret of the same
 name, `DATA_GOV_API_KEY`, so the checkout, setup-uv and `uv sync` see none.
+Before that step its job `live` asks the package's `BASE_URL` and that of each package it
+depends on once, without a credential. Where the answer is the page of the upstream's
+gateway, a 403 with `text/html`, it asks nothing more, skips the tests and ends without a
+failure, and the job `restart` starts the workflow again on a new runner, or ends red after
+the third refusal in a row. That job alone is handed the job's token, as `GH_TOKEN`, with
+`actions: write`.
 A variable `WORKFLOW_LIVE` of `off`, the repository's over the organization's, switches it off.
 
 `conventions.yml` calls the organization's review of a pull request against the documents

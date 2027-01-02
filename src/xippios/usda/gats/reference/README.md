@@ -24,8 +24,9 @@ and `partner_country_code` against `countries.json`, the customs-district filter
 answers an unknown code with an empty list. A code that its file holds needs no request; one that
 it lacks is looked up in GATS's own list, one request that the process keeps a day, and is
 refused where that list lacks it too (conventions §5). The five `list_*` tasks
-answer from the files without a call and show no newer code. The HS10 list, `GATSData_GetCommodities` (24,936
-records, about 7.6 MB of JSON), is not packaged: `list_commodities` fetches it live.
+answer from the files without a call, and with `origin="upstream"` from GATS's own lists, which
+show a newer code. The HS10 list, `GATSData_GetCommodities` (24,936 records, about 7.6 MB of
+JSON), is not packaged: `list_commodities` fetches it live.
 Core's nightly comparison, which `tests/test_live.py` collects with `LIVE_LISTS`, fetches
 each list through its endpoint wrapper and fails on a code gone, new or changed, naming the
 codes and never a record: until a refresh packages a new code, a call that names it reads GATS's

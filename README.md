@@ -23,7 +23,7 @@ is the one documented choice that a caller cannot make
 records of the JSON answer, which the package reads already: the maintainer's decision of
 2026-12-04 (https://github.com/xippios/sdk-usda-gats/issues/64#issuecomment-7407571017). What
 the package adds is one partner's series over months, by US customs district too, and
-filters that select records of an answer, of a release list and of the packaged lists. It
+filters that select records of an answer, of a release list and of the lists of codes. It
 ranks no partner, sums no record and picks no month for the caller: a caller reads
 every record as GATS sends it. What the package observed of GATS that the documentation does
 not say, each note with its probe, stands in `docs/upstream/OBSERVED.md`.
@@ -278,10 +278,11 @@ returns either list, one record per reporter and year, newest year first.
 ## Reference lists
 
 Five GATS lists ship with the package under `reference/`, and their `list_*` tasks
-answer from them without a call; `meta.retrieved_at` is when the package fetched the
-list, and `meta.vintage` stays empty, since upstream gives the lists no version. They do not show
-a code that GATS added since, which the data tasks take all the same, once GATS's own list holds
-it:
+answer from them without a call and without a key; `meta.retrieved_at` is when the package
+fetched the list, and `meta.vintage` stays empty, since upstream gives the lists no version. A
+code that GATS added since is not among them, though the data tasks take it once GATS's own list
+holds it. `origin="upstream"`, beside the default `"packaged"`, reads GATS's own list instead, in
+one request that the client keeps for a day, and `meta.retrieved_at` is then when it was read:
 
 ```python
 from xippios.usda.gats import list_countries, list_hs6_commodities
@@ -291,19 +292,25 @@ list_countries(search="CHN").data  # [Country(country_code="CH", ..., iso3_code=
 list_countries(region_code="R05").data  # CA, GL, MX, SB, US (North America)
 list_countries(country_parent_code="AS").data  # AS, A2, CK, HM, KT, NF: Australia's codes
 list_hs6_commodities(hs6_code="0201").data  # the three HS6 codes of heading 0201
+list_countries(region_code="R05", origin="upstream").data  # from GATS's own list
 UnitOfMeasureId.KILOGRAMS  # 47, the unit id of the data records
 ```
 
-`list_regions()` (15), `list_countries(*, region_code=None, search=None,
-country_parent_code=None)` (322 codes, current and discontinued; `search` on the code, the
-name, the ISO and the GENC code, a `region_code` the packaged regions list lacks refused
-naming the closest, and `country_parent_code`, upstream's `countryParentCode`, keeping a
+`list_regions(*, origin="packaged")` (15), `list_countries(*, region_code=None, search=None,
+country_parent_code=None, origin="packaged")` (322 codes, current and discontinued; `search` on
+the code, the name, the ISO and the GENC code, a `region_code` the packaged regions list lacks
+refused naming the closest, and `country_parent_code`, upstream's `countryParentCode`, keeping a
 parent and its children, none for a child such as `A2`, a code the countries list lacks
-refused the same way),
-`list_hs6_commodities(*, search=None, hs6_code=None)` (2,909; `search` on the code, the
-name and the description, `hs6_code` a prefix of the code, as `list_commodities`'
-`hs10_code`), `list_units_of_measure()` (108, ids 0 to 107, which `enums.UnitOfMeasureId`
-names) and `list_customs_districts()` (53, e.g. 10 NEW YORK, N.Y.).
+refused the same way), `list_hs6_commodities(*, search=None, hs6_code=None, origin="packaged")`
+(2,909; `search` on the code, the name and the description, `hs6_code` a prefix of the code, as
+`list_commodities`' `hs10_code`), `list_units_of_measure(*, origin="packaged")` (108, ids 0 to
+107, which `enums.UnitOfMeasureId` names) and `list_customs_districts(*, origin="packaged")` (53,
+e.g. 10 NEW YORK, N.Y.).
+
+Under `origin="upstream"`, `list_countries` looks a region that the packaged list lacks up in
+GATS's own regions, one request more, so a call sends at most two, and holds a
+`country_parent_code` against the countries that answer; a code that GATS's list lacks too is
+refused, naming the closest of that list.
 
 The HS10 list is not packaged: 24,936 records and about 7.6 MB. `list_commodities(*,
 search=None, hs10_code=None, product_type=None)` fetches it live, in one request, keeps
@@ -407,11 +414,11 @@ server, per process.
 | `GATSData_GetUNTradeExportDataReleaseInfo` (`UNTrade/data/exports/dataReleaseDates`) | `get_un_release_dates("X", *, reporter_code=None, statistical_year=None)`; read by the UN exports and re-exports tasks too | `usda_gats_get_un_release_dates` | frozen, last release 2021-01-18 |
 | `GATSData_GetUNTradeImportDataReleaseInfo` (`UNTrade/data/imports/dataReleaseDates`) | `get_un_release_dates("M", *, reporter_code=None, statistical_year=None)`; read by the UN imports task too | `usda_gats_get_un_release_dates` | frozen, last release 2021-01-18 |
 | `GATSData_GetCommodities` (`commodities`) | `list_commodities(*, search=None, hs10_code=None, product_type=None)`, live, kept for a day | `usda_gats_list_commodities` | alpha |
-| `GATSData_GetRegions` (`regions`) | `list_regions()`, packaged as `reference/regions.json` | `usda_gats_list_regions` | alpha |
-| `GATSData_GetCountries` (`countries`) | `list_countries(*, region_code=None, search=None, country_parent_code=None)`, packaged as `reference/countries.json`, which checks the Census `partner_code` and the UN Trade `reporter_code` and `partner_country_code` filter; the data tasks and `get_un_release_dates` read the operation for a code that the file lacks | `usda_gats_list_countries` | alpha |
-| `GATSData_GetHS6Commodities` (`HS6Commodities`) | `list_hs6_commodities(*, search=None, hs6_code=None)`, packaged as `reference/HS6Commodities.json`, which checks a six-digit UN Trade `hs6_code`; the UN Trade data tasks read the operation for a code that the file lacks | `usda_gats_list_hs6_commodities` | alpha |
-| `GATSData_GetUnitsOfMeasure` (`unitsOfMeasure`) | `list_units_of_measure()`, packaged as `reference/unitsOfMeasure.json`; `enums.UnitOfMeasureId` | `usda_gats_list_units_of_measure` | alpha |
-| `GATSData_GetCustomsDistricts` (`customsDistricts`) | `list_customs_districts()`, packaged as `reference/customsDistricts.json`, which checks `customs_district_id`; the customs-district tasks read the operation for an id that the file lacks | `usda_gats_list_customs_districts` | alpha |
+| `GATSData_GetRegions` (`regions`) | `list_regions(*, origin="packaged")`, packaged as `reference/regions.json`; read under `origin="upstream"`, and by `list_countries` then for a region that the file lacks | `usda_gats_list_regions` | alpha |
+| `GATSData_GetCountries` (`countries`) | `list_countries(*, region_code=None, search=None, country_parent_code=None, origin="packaged")`, packaged as `reference/countries.json`, which checks the Census `partner_code` and the UN Trade `reporter_code` and `partner_country_code` filter; read under `origin="upstream"`, and by the data tasks and `get_un_release_dates` for a code that the file lacks | `usda_gats_list_countries` | alpha |
+| `GATSData_GetHS6Commodities` (`HS6Commodities`) | `list_hs6_commodities(*, search=None, hs6_code=None, origin="packaged")`, packaged as `reference/HS6Commodities.json`, which checks a six-digit UN Trade `hs6_code`; read under `origin="upstream"`, and by the UN Trade data tasks for a code that the file lacks | `usda_gats_list_hs6_commodities` | alpha |
+| `GATSData_GetUnitsOfMeasure` (`unitsOfMeasure`) | `list_units_of_measure(*, origin="packaged")`, packaged as `reference/unitsOfMeasure.json`; `enums.UnitOfMeasureId`; read under `origin="upstream"` | `usda_gats_list_units_of_measure` | alpha |
+| `GATSData_GetCustomsDistricts` (`customsDistricts`) | `list_customs_districts(*, origin="packaged")`, packaged as `reference/customsDistricts.json`, which checks `customs_district_id`; read under `origin="upstream"`, and by the customs-district tasks for an id that the file lacks | `usda_gats_list_customs_districts` | alpha |
 
 All nineteen operations of the snapshot (`docs/upstream/`) are wrapped by twenty-three
 tasks, on xippios-core 0.5.x (`~=0.5.0`) and xippios-usda-fas 0.1.x (`~=0.1.0`): six Census
@@ -427,7 +434,7 @@ shared by every package using the same `DATA_GOV_API_KEY` (xippios-usda-psd and
 xippios-usda-esr among them); an answer from the client's cache spends none. The client
 caches every answer: a Census month for five minutes, core's default, the two Census
 release lists for an hour, every UN Trade answer for a day, since that feed is frozen, and
-the HS10 commodities list for a day; it stores a body of up to 16 MiB, twice core's
+the six lists of codes for a day; it stores a body of up to 16 MiB, twice core's
 default, so that the 7.6 MB commodities list stays cached if it grows, and a larger
 answer, as India's 2016 UN Trade exports, is not stored. A month series spends one request per
 month. The client keeps its own pace of one request per second; once the quota is spent

@@ -17,7 +17,7 @@ src/xippios/usda/gats/
                    and the gateway of xippios.usda.fas, with no data path, whose policy
                    keeps the key's quota
   errors.py        the reasons UnknownCode names for GATS's codes, true of the packaged list and
-                   of GATS's own (conventions §5)
+                   of GATS's own, and the way to a newer code (conventions §5)
   models.py        also ProductType, written by hand for the value set the two release lists
                    document; each code field declares the packaged list that names it
   api/             one module per upstream operation, named after it in snake case without
@@ -26,7 +26,8 @@ src/xippios/usda/gats/
                    get_commodities keeps the parsed HS10 list for a day in COMMODITIES,
                    core's ParsedKeep
   tasks.py         also SERIES, the series' ceiling, core's Ceiling, and its two hooks, and the
-                   look-ups of a country, a district and an HS6 code that the packaged lists lack
+                   look-ups of a country, a region, a district and an HS6 code that the packaged
+                   lists lack, and Origin, the list that a list task answers from
   params.py        also COUNTRIES, REGIONS, HS6_CODES, UNITS and DISTRICTS, the packaged lists
                    that a check, a look-up or a name reads, and the checks of the arguments that
                    send nothing
@@ -49,12 +50,12 @@ scripts/
 tests/
   conftest.py      also over_rate_limit, the gateway's 429 that no GATS recording holds, built
                    once for the tests of test_client.py and test_tasks.py that serve it, and
-                   newer_lists, GATS's three lists each with one code that the packaged one lacks
+                   newer_lists, GATS's five lists each with one code that the packaged one lacks
   test_api.py      replay tests for the endpoint wrappers
   test_client.py   the client's wiring, the gateway's policy on a 429 through the client, and
                    the cache's paths and lifetimes
-  test_lists.py    the list tasks answer the packaged lists without a call, and the HS10 list
-                   live, then from the kept list
+  test_lists.py    the list tasks answer the packaged lists without a call, GATS's own on
+                   request and for a day, and the HS10 list live, then from the kept list
   test_live_count.py  the tests of test_live.py run offline in file order with every request
                    answered HTTP 503: four attempts each, the total its docstring states
   test_params.py   the packaged lists, the enum and the argument checks

@@ -25,12 +25,13 @@ the two Census release-date lists for an hour, since every Census data task fetc
 flow's list before the data and would otherwise cost two requests against the hourly quota;
 every UN Trade answer, its data and its two release-date lists, for a day, since the UN
 Trade feed is frozen (both lists end with statistical year 2019, last released on
-2021-01-18: ``docs/upstream/OBSERVED.md``, "The UN Trade release lists end in 2019"); and
-the HS10 commodities list for a day, 7.6 MB that
-``tasks.list_commodities`` reads whole, and whose parsed records ``api.get_commodities``
-keeps beside the cache for the same day. It stores a body of up to ``CACHE_MAX_BYTES``,
-16 MiB, twice core's default, so that the HS10 list stays cached when it grows; a larger
-answer, as India's 2016 UN Trade exports of about 17 MB, is not stored.
+2021-01-18: ``docs/upstream/OBSERVED.md``, "The UN Trade release lists end in 2019"); the
+five lists that the package ships, for a day, as their ``list_*`` tasks read GATS's own under
+``origin="upstream"`` (sdk-core ADR-0074, decision 5); and the HS10 commodities list for a
+day, 7.6 MB that ``tasks.list_commodities`` reads whole, and whose parsed records
+``api.get_commodities`` keeps beside the cache for the same day. It stores a body of up to
+``CACHE_MAX_BYTES``, 16 MiB, twice core's default, so that the HS10 list stays cached when it
+grows; a larger answer, as India's 2016 UN Trade exports of about 17 MB, is not stored.
 
 GATS's own answers to an unknown partner, a month out of range or a month without data
 are not mapped here: what they are is noted in ``docs/upstream/OBSERVED.md`` under "Empty
@@ -121,15 +122,31 @@ One answer of 24,936 records and about 7.6 MB of JSON, the largest in the family
 the parsed records for the same day, so a search after the first costs no request.
 """
 
+PACKAGED_LISTS_PATHS: frozenset[str] = frozenset(
+    {
+        "/api/gats/HS6Commodities",
+        "/api/gats/countries",
+        "/api/gats/customsDistricts",
+        "/api/gats/regions",
+        "/api/gats/unitsOfMeasure",
+    }
+)
+"""The five lists that the package ships, cached for ``PACKAGED_LISTS_TTL``, a day.
+
+Their ``list_*`` tasks read GATS's own lists here under ``origin="upstream"``, and so do the
+look-up of a code that a packaged list lacks, whose answer core keeps a day beside this cache
+(``tasks``, "Newer codes"), the reference refresh and the nightly comparison. None is a prefix
+of another path of GATS's: the customs-district months are ``customsDistrictExports`` and its
+two siblings.
+"""
+
 DEFAULT_TTL = 300.0
 """Seconds a cached answer of any other path answers: five minutes, core's default.
 
-A Census month or a customs-district month, the packaged lists' paths that the reference
-refresh reads and the look-up of a newer code, whose answer core keeps a day beside this cache
-(``tasks``, "Newer codes"), and every path that no longer prefix names. Within it, a narrower
-filter on a month already read and the next rows of a cut tool are the cache's (sdk-core
-ADR-0061, decisions 9 and 11), and a month that Census revises in those minutes keeps its
-earlier figures until the entry expires.
+A Census month or a customs-district month, and every path that no longer prefix names.
+Within it, a narrower filter on a month already read and the next rows of a cut tool are the
+cache's (sdk-core ADR-0061, decisions 9 and 11), and a month that Census revises in those
+minutes keeps its earlier figures until the entry expires.
 """
 
 RELEASE_DATES_TTL = 3600.0
@@ -160,6 +177,15 @@ upstream out of a search for at most a day, and ``meta.retrieved_at`` says when 
 was fetched.
 """
 
+PACKAGED_LISTS_TTL = 86400.0
+"""Seconds each of the five lists that the package ships answers from the cache: one day.
+
+A call that asks for GATS's own list wants a code newer than the package, not one of the last
+minutes, so the list is kept a day (sdk-core ADR-0074, decision 5;
+https://github.com/xippios/sdk-usda-gats/issues/41). A code that GATS adds while the list is kept
+shows once the day is over, and ``meta.retrieved_at`` says when the list was read.
+"""
+
 CACHE_MAX_BYTES = 16 * 1024 * 1024
 """The largest body the client's cache stores, 16 MiB: ``ClientConfig.cache_max_bytes``.
 
@@ -180,9 +206,10 @@ LIFETIMES: Mapping[str, float] = MappingProxyType(
         **dict.fromkeys(sorted(RELEASE_DATES_PATHS), RELEASE_DATES_TTL),
         UN_TRADE_PATH: UN_TRADE_TTL,
         COMMODITIES_PATH: COMMODITIES_TTL,
+        **dict.fromkeys(sorted(PACKAGED_LISTS_PATHS), PACKAGED_LISTS_TTL),
     }
 )
-"""Seconds the cache keeps an answer, by path prefix: every path, four of them longer.
+"""Seconds the cache keeps an answer, by path prefix: every path, nine of them longer.
 
 Core's ``MemoryCache`` matches the longest prefix that a request's path starts with
 (sdk-core ADR-0040, decision 3), so ``"/"`` keeps every answer for ``DEFAULT_TTL`` that
@@ -194,9 +221,8 @@ cache = MemoryCache(lifetimes=LIFETIMES)
 
 Only HTTP 200 answers of up to ``CACHE_MAX_BYTES`` are stored, each for its lifetime in
 ``LIFETIMES``: five minutes by default, the Census release-date lists for an hour, the UN
-Trade answers and the commodities list for a day. A hit sends nothing, so the rate limiter
-and the quota
-policy never see it (sdk-core ADR-0037).
+Trade answers, the commodities list and the five lists that the package ships for a day. A
+hit sends nothing, so the rate limiter and the quota policy never see it (sdk-core ADR-0037).
 """
 
 
@@ -242,6 +268,8 @@ __all__ = [
     "DEFAULT_TTL",
     "ENV_VARS",
     "LIFETIMES",
+    "PACKAGED_LISTS_PATHS",
+    "PACKAGED_LISTS_TTL",
     "RATE_LIMIT",
     "RELEASE_DATES_PATHS",
     "RELEASE_DATES_TTL",

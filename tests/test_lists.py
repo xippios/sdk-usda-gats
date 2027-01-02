@@ -1,4 +1,4 @@
-"""The list tasks: five answer from the packaged lists without a call, one fetches live.
+"""The list tasks: five answer from the packaged lists, or on request GATS's own, one fetches live.
 
 The packaged files hold the records recorded in ``tests/fixtures/<wrapper>/all.json``,
 which the refresh of 2026-10-28 fetched unchanged, so a task returning exactly what the
@@ -12,9 +12,16 @@ test (sdk-core ADR-0035, sdk-core ADR-0075). Three tests of the kept list serve 
 GATS was not recorded sending, the recorded list cut to its first record, alone or followed
 by white space past the cache's bound, and a 200 that is no list, and each says so where it
 builds it (conventions §10).
+
+Under ``origin="upstream"`` the five read GATS's own list (sdk-core ADR-0074, decision 5;
+https://github.com/xippios/sdk-usda-gats/issues/41), in these tests the same recordings. No
+recording holds a code that GATS added after the package was built, so the tests of one read
+``newer_lists`` of ``conftest.py``, the recorded lists with one record added to each in memory.
 """
 
+import inspect
 import json
+import re
 import time
 from collections import Counter
 from collections.abc import Callable
@@ -43,7 +50,14 @@ from xippios.core.testing import (
 )
 
 from xippios.usda.gats import api, tasks
-from xippios.usda.gats._client import BASE_URL, CACHE_MAX_BYTES, COMMODITIES_TTL, cache
+from xippios.usda.gats._client import (
+    API_KEY_ENV,
+    BASE_URL,
+    CACHE_MAX_BYTES,
+    COMMODITIES_TTL,
+    cache,
+    client,
+)
 from xippios.usda.gats.enums import UnitOfMeasureId
 from xippios.usda.gats.mcp import server
 from xippios.usda.gats.models import Commodity, CustomsDistrict, Region, UnitOfMeasure
@@ -105,6 +119,16 @@ COMMODITIES_NOTE = (
 )
 REGIONS_TASK = "list_regions (over MCP, the tool usda_gats_list_regions)"
 """The regions list task as a refusal of a region names it, with its MCP tool."""
+REGION_REASON = (
+    "list_countries keeps the countries of region_code, so a region that the list lacks would "
+    "keep no country, and the package refuses it."
+)
+"""Why ``list_countries`` refuses a ``region_code`` that the list named before it lacks, the
+packaged one or GATS's own."""
+NEWER_BY_ORIGIN = "origin='upstream' looks a newer code up in GATS's own list."
+"""The way to a newer code, which a refusal of ``list_countries`` under ``packaged`` names."""
+REGION_AS_TEXT = "region_code must be one GATS region code as text"
+"""How ``list_countries`` refuses a ``region_code`` that is no text, a list of codes among them."""
 
 
 def _fetched(name: str) -> datetime:
@@ -248,16 +272,16 @@ def test_a_region_no_country_carries_is_refused_naming_the_closest(
         "'r05' is not a region_code in the packaged regions list (fetched 2026-10-28). "
         "Nothing was sent. Did you mean R05 (North America)"
     )
-    assert (
-        "Every region of the packaged regions list holds a country of the packaged countries "
-        "list, so a region it lacks would keep no country, and the package refuses it."
-    ) in lower.value.message
+    assert f" {REGION_REASON} {NEWER_BY_ORIGIN} " in lower.value.message
     with pytest.raises(UnknownCode) as unknown:
         tasks.list_countries(region_code="Atlantis")
     assert unknown.value.closest == ()
     assert REGIONS_TASK in unknown.value.message, "no region is close: the list task"
-    with pytest.raises(InvalidRequestError, match="region_code"):
-        tasks.list_countries(region_code=5)  # type: ignore[arg-type]
+    for no_text in (5, ["R05"]):
+        with pytest.raises(InvalidRequestError, match=REGION_AS_TEXT) as refused:
+            tasks.list_countries(region_code=no_text)  # type: ignore[arg-type]
+        assert f"got {no_text!r}. Nothing was sent." in refused.value.message
+        assert NEWER_BY_ORIGIN not in refused.value.message, "no list holds such a value"
     assert not respx_mock.calls
 
 
@@ -274,10 +298,11 @@ COUNTRIES_TASK = "list_countries (over MCP, the tool usda_gats_list_countries)"
 """The countries list task as a refusal of a country code names it, with its MCP tool."""
 PARENT_REASON = (
     "list_countries keeps the countries whose countryParentCode is country_parent_code, and "
-    "every countryParentCode of the packaged countries list is a code of that list, so a code "
-    "it lacks would keep no country, and the package refuses it."
+    "every countryParentCode is a code of the countries list, so a code that the list lacks "
+    "would keep no country, and the package refuses it."
 )
-"""Why ``list_countries`` refuses a ``country_parent_code`` the packaged list lacks."""
+"""Why ``list_countries`` refuses a ``country_parent_code`` that the list named before it lacks,
+the packaged one or GATS's own."""
 
 
 def test_country_parent_code_keeps_a_parent_and_its_children(
@@ -332,7 +357,9 @@ def test_a_parent_the_countries_list_lacks_is_refused_naming_the_closest(
     """Every ``countryParentCode`` of the packaged list is a code of that list, so a code it
     lacks is one no record names as its parent: it is refused before any request, as a
     ``region_code`` the regions list lacks is, naming the closest codes or, where none is
-    close, the list task (https://github.com/xippios/sdk-usda-gats/issues/31)."""
+    close, the list task (https://github.com/xippios/sdk-usda-gats/issues/31). The refusal names
+    ``origin`` as the way to a newer code, but not for an ISO code, which no list of GATS's
+    holds."""
     with pytest.raises(UnknownCode) as lower:
         tasks.list_countries(country_parent_code="as")
     assert (lower.value.param, lower.value.value, lower.value.list_name) == (
@@ -345,12 +372,15 @@ def test_a_parent_the_countries_list_lacks_is_refused_naming_the_closest(
         "'as' is not a country_parent_code in the packaged countries list (fetched "
         "2026-10-28). Nothing was sent. Did you mean AS (Australia)"
     )
-    assert PARENT_REASON in lower.value.message
+    assert f" {PARENT_REASON} {NEWER_BY_ORIGIN} " in lower.value.message
     with pytest.raises(UnknownCode) as unknown:
         tasks.list_countries(country_parent_code="ZZ")
     assert unknown.value.closest == ()
     assert COUNTRIES_TASK in unknown.value.message, "no code is close: the list task"
-    assert PARENT_REASON in unknown.value.message
+    assert f" {PARENT_REASON} {NEWER_BY_ORIGIN} " in unknown.value.message
+    with pytest.raises(UnknownCode, match=r"Did you mean CH \(China\)\?") as iso:
+        tasks.list_countries(country_parent_code="CHN")
+    assert iso.value.message.endswith(PARENT_REASON)
     with pytest.raises(InvalidRequestError, match=r"^country_parent_code must be a two-character"):
         tasks.list_countries(country_parent_code=5)  # type: ignore[arg-type]
     assert not respx_mock.calls
@@ -631,9 +661,10 @@ def test_list_commodities_filters(replay_fixture: ReplayFixture) -> None:
     assert route.call_count == 1
 
 
-def _entry_time() -> datetime:
-    """When the cache stored the HS10 list, the time its first read reported."""
-    entry = cache.get(cache_key("GET", httpx.URL(COMMODITIES_URL)))
+def _entry_time(url: str = COMMODITIES_URL) -> datetime:
+    """When the cache stored the list of ``url``, the HS10 list's by default, the time its first
+    read reported."""
+    entry = cache.get(cache_key("GET", httpx.URL(url)))
     assert entry is not None
     return datetime.fromtimestamp(entry.stored_at, UTC)
 
@@ -955,3 +986,483 @@ def test_list_routes_over_http(replay_fixture: ReplayFixture) -> None:
     assert rejected.status_code == 422
     unknown = http.get("/usda-gats/list_commodities", params={"product_type": "x"})
     assert (unknown.status_code, unknown.json()["title"]) == (422, "UnknownCode")
+
+
+# origin="upstream": GATS's own lists, each one request and kept a day (sdk-core ADR-0074)
+
+OWN = {task: f"{BASE_URL}/api/gats/{name}" for task, name, *_ in LISTS}
+"""Each of the five list tasks to the URL of GATS's own list, named as the packaged file is."""
+NEWER: dict[str, tuple[str, object, str]] = {
+    "list_regions": ("region_code", "R77", "Region Added Since"),
+    "list_countries": ("country_code", "Q9", "Country Added Since"),
+    "list_hs6_commodities": ("hs6_code", "020140", "Code Added Since"),
+    "list_units_of_measure": ("unit_of_measure_id", 108, "Unit Added Since"),
+    "list_customs_districts": ("customs_district_id", 62, "DISTRICT ADDED SINCE"),
+}
+"""Each task to the code field of its records and the code, with its name, that ``newer_lists`` of
+``conftest.py`` adds to GATS's list, which the packaged list lacks."""
+NEWER_REGION, NEWER_COUNTRY = "R77", "Q9"
+DAY = 86_400.0
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("task", "name", "wrapper", "endpoint", "count"),
+    [(task, name, wrapper, endpoint, count) for task, name, wrapper, endpoint, count, _ in LISTS],
+    ids=IDS,
+)
+async def test_a_list_answers_gats_s_own_list_on_request(
+    replay_fixture: ReplayFixture, task: str, name: str, wrapper: str, endpoint: str, count: int
+) -> None:
+    """One request for the list, its records unchanged, and a ``meta`` of that read:
+    ``retrieved_at`` is when GATS's list was read, the time the cache stored it at, and
+    ``request`` says which list answered, while the codes of the records are named as in the
+    packaged answer (conventions §4; sdk-core ADR-0074, decision 5)."""
+    route = replay_fixture(wrapper, "all")
+    result = await getattr(tasks, f"{task}_async")(origin="upstream")
+    assert sent_urls(route) == [OWN[task]]
+    packaged = await getattr(tasks, f"{task}_async")()
+    assert result.data == packaged.data, "the recorded records, as the package holds them"
+    assert len(result.data) == count
+    assert result.meta.retrieved_at == _entry_time(OWN[task]), "when GATS's list was read"
+    assert result.meta.retrieved_at > _fetched(name)
+    assert (result.meta.source, result.meta.endpoint) == ("usda-gats", endpoint)
+    assert (result.meta.vintage, result.meta.published_at, result.meta.total) == (None, None, None)
+    assert result.meta.request == {"origin": "upstream"}
+    assert result.meta.names == packaged.meta.names
+    assert result.meta.notes == []
+
+
+@pytest.mark.parametrize(
+    ("ago", "requests"), [(DAY - 600, 1), (DAY + 600, 2)], ids=["within_the_day", "after_the_day"]
+)
+@pytest.mark.parametrize(
+    ("task", "wrapper"), [(task, wrapper) for task, _, wrapper, *_ in LISTS], ids=IDS
+)
+def test_gats_s_own_list_is_kept_a_day(
+    replay_fixture: ReplayFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    task: str,
+    wrapper: str,
+    ago: float,
+    requests: int,
+) -> None:
+    """A list read ten minutes short of a day ago answers without a request and carries the time
+    of that read, and one read ten minutes longer ago is read again (sdk-core ADR-0074,
+    decision 5)."""
+    route = replay_fixture(wrapper, "all")
+    call = getattr(tasks, task)
+    _read_ago(monkeypatch, ago, lambda: call(origin="upstream"))
+    answer = call(origin="upstream")
+    assert route.call_count == requests
+    assert answer.meta.retrieved_at == _entry_time(OWN[task])
+    age = datetime.now(UTC) - answer.meta.retrieved_at
+    assert (age > timedelta(hours=23)) is (requests == 1), "the time of the read that it gives"
+    assert call(origin="upstream") == answer
+    assert route.call_count == requests
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("task", IDS)
+async def test_the_packaged_list_is_the_default_and_needs_no_key(
+    respx_mock: respx.MockRouter, monkeypatch: pytest.MonkeyPatch, task: str
+) -> None:
+    """``origin="packaged"`` is the call without ``origin``, its ``meta`` included, and answers
+    without the key's variable (sdk-core ADR-0074, decision 5)."""
+    monkeypatch.delenv(API_KEY_ENV)
+    for function in (getattr(tasks, task), getattr(tasks, f"{task}_async")):
+        assert inspect.signature(function).parameters["origin"].default == "packaged"
+    call = getattr(tasks, f"{task}_async")
+    assert await call(origin="packaged") == await call()
+    assert not respx_mock.calls
+
+
+@pytest.mark.parametrize("origin", ["live", "Upstream", "", None, True, ["upstream"]])
+@pytest.mark.parametrize("task", IDS)
+def test_an_origin_of_another_value_is_refused_before_any_request(
+    respx_mock: respx.MockRouter, task: str, origin: object
+) -> None:
+    """The refusal names the two values and says that nothing was sent (conventions §5)."""
+    with pytest.raises(InvalidRequestError) as info:
+        getattr(tasks, task)(origin=origin)
+    assert info.value.message == (
+        "origin must be 'packaged' (the list shipped with this version) or 'upstream' (GATS's own "
+        f"list), got {origin!r}. Nothing was sent."
+    )
+    assert info.value.source == "usda-gats"
+    assert not respx_mock.calls
+
+
+@pytest.mark.parametrize("task", IDS)
+def test_a_code_that_gats_added_is_listed_from_its_own_list_alone(
+    newer_lists: respx.Route, task: str
+) -> None:
+    """``origin="upstream"`` shows the newer code, last as GATS's list holds it, and the packaged
+    list answers as before while GATS's own is kept."""
+    field, code, _ = NEWER[task]
+    call = getattr(tasks, task)
+    packaged = call()
+    own = call(origin="upstream")
+    assert sent_urls(newer_lists) == [OWN[task]]
+    assert getattr(own.data[-1], field) == code
+    assert own.data[:-1] == packaged.data
+    assert call() == packaged
+    assert newer_lists.call_count == 1
+
+
+def test_the_filters_select_from_the_list_that_origin_names(newer_lists: respx.Route) -> None:
+    """``search`` and ``hs6_code`` keep the records of GATS's own list, and ``meta.request`` holds
+    them beside ``origin``."""
+    country = tasks.list_countries(search="added since", origin="upstream")
+    assert [c.country_code for c in country.data] == [NEWER_COUNTRY]
+    assert country.meta.request == {"search": "added since", "origin": "upstream"}
+    assert tasks.list_countries(search="added since").data == []
+    heading = tasks.list_hs6_commodities(hs6_code="0201", search="since", origin="upstream")
+    assert [c.hs6_code for c in heading.data] == ["020140"]
+    assert heading.meta.request == {"hs6_code": "0201", "search": "since", "origin": "upstream"}
+    assert sent_urls(newer_lists) == [OWN["list_countries"], OWN["list_hs6_commodities"]]
+
+
+def test_a_region_and_a_parent_that_the_packaged_lists_hold_start_no_look_up(
+    newer_lists: respx.Route,
+) -> None:
+    """One request, the countries themselves (sdk-core ADR-0074, decision 1)."""
+    filters = {"region_code": "R70", "country_parent_code": "AS"}
+    australia = tasks.list_countries(**filters, origin="upstream")
+    assert australia.data == tasks.list_countries(**filters, origin="packaged").data
+    assert australia.meta.request == {**filters, "origin": "upstream"}
+    assert australia.meta.names == {
+        "region_code": {"R70": "Oceania"},
+        "country_parent_code": {"AS": "Australia"},
+    }
+    assert sent_urls(newer_lists) == [OWN["list_countries"]]
+
+
+@pytest.mark.parametrize(
+    ("filters", "sent"),
+    [
+        ({"region_code": NEWER_REGION}, ["list_regions", "list_countries"]),
+        ({"country_parent_code": NEWER_COUNTRY}, ["list_countries"]),
+        (
+            {"region_code": NEWER_REGION, "country_parent_code": NEWER_COUNTRY},
+            ["list_regions", "list_countries"],
+        ),
+    ],
+    ids=["region", "parent", "both"],
+)
+def test_countries_of_a_region_or_a_parent_that_gats_added(
+    newer_lists: respx.Route, filters: dict[str, str], sent: list[str]
+) -> None:
+    """The region is looked up first, in GATS's own list of regions, and the parent in the list
+    of countries that then answers, so the call sends the 2 requests that the description states
+    at most. ``meta.names`` names the code asked for by GATS's own list, and a second call finds
+    both lists kept (sdk-core ADR-0074, decisions 1, 4 and 5)."""
+    names = {"region_code": "Region Added Since", "country_parent_code": "Country Added Since"}
+    result = tasks.list_countries(**filters, origin="upstream")
+    assert sent_urls(newer_lists) == [OWN[task] for task in sent]
+    assert [c.country_code for c in result.data] == [NEWER_COUNTRY]
+    assert result.meta.endpoint == "GATSData_GetCountries"
+    assert result.meta.retrieved_at == _entry_time(OWN["list_countries"])
+    assert result.meta.request == {**filters, "origin": "upstream"}
+    for param, code in filters.items():
+        assert result.meta.names[param] == {code: names[param]}
+    again = tasks.list_countries(**filters, origin="upstream")
+    assert again == result
+    assert newer_lists.call_count == len(sent)
+
+
+@pytest.mark.parametrize("origin", ["packaged", "upstream"])
+def test_an_answer_without_a_country_names_the_region_it_was_asked_for(
+    newer_lists: respx.Route, origin: str
+) -> None:
+    """No row names the region here, so the task does (sdk-core ADR-0067, decision 3), a newer
+    one by GATS's own list (sdk-core ADR-0074, decision 4)."""
+    region = {"packaged": "R05", "upstream": NEWER_REGION}[origin]
+    name = {"packaged": "North America", "upstream": "Region Added Since"}[origin]
+    empty = tasks.list_countries(region_code=region, search="atlantis", origin=origin)  # type: ignore[arg-type]
+    assert empty.data == []
+    assert empty.meta.names == {"region_code": {region: name}}
+    assert newer_lists.call_count == {"packaged": 0, "upstream": 2}[origin]
+
+
+def test_newer_codes_of_a_row_alone_are_noted_and_not_looked_up(
+    newer_lists: respx.Route,
+) -> None:
+    """The whole list of countries costs one request: the region and the parent of a row start no
+    look-up, so the two that the packaged lists lack are left out of ``meta.names`` and noted,
+    though another call looked the region up (sdk-core ADR-0074, decision 4)."""
+    assert tasks.list_regions(origin="upstream").data[-1].region_code == NEWER_REGION
+    every = tasks.list_countries(origin="upstream")
+    assert sent_urls(newer_lists) == [OWN["list_regions"], OWN["list_countries"]]
+    assert (len(every.data), every.data[-1].region_code) == (323, NEWER_REGION)
+    assert len(every.meta.names["region_code"]) == 15, "the regions that the packaged list names"
+    assert NEWER_COUNTRY not in every.meta.names["country_parent_code"]
+    noted = {
+        field: note
+        for field in ("region_code", "country_parent_code")
+        for note in every.meta.notes
+        if field in note
+    }
+    assert len(every.meta.notes) == len(noted) == 2
+    assert NEWER_REGION in noted["region_code"]
+    assert NEWER_COUNTRY in noted["country_parent_code"]
+
+
+@pytest.mark.parametrize(
+    ("filters", "opening", "said", "closing", "sent"),
+    [
+        (
+            {"region_code": "R78"},
+            "'R78' is not a region_code in the regions list as upstream serves it (read {day}). ",
+            "The list was read and nothing else was sent. Did you mean R77 (Region Added Since)",
+            REGION_REASON,
+            ["list_regions"],
+        ),
+        (
+            {"region_code": "Atlantis"},
+            "'Atlantis' is not a region_code in the regions list as upstream serves it (read "
+            "{day}). ",
+            f"The list was read and nothing else was sent. {REGIONS_TASK} lists them. ",
+            REGION_REASON,
+            ["list_regions"],
+        ),
+        (
+            {"country_parent_code": "q9"},
+            "'q9' is not a country_parent_code in the countries list as upstream serves it (read "
+            "{day}). ",
+            "The list was read and nothing else was sent. Did you mean Q9 (Country Added Since)",
+            PARENT_REASON,
+            ["list_countries"],
+        ),
+        (
+            {"region_code": NEWER_REGION, "country_parent_code": "q9"},
+            "'q9' is not a country_parent_code in the countries list as upstream serves it (read "
+            "{day}). ",
+            "Upstream's regions and countries lists were read and nothing else was sent. Did you "
+            "mean Q9 (Country Added Since)",
+            PARENT_REASON,
+            ["list_regions", "list_countries"],
+        ),
+    ],
+    ids=["region", "region_without_a_close_one", "parent", "parent_after_a_newer_region"],
+)
+def test_a_region_or_a_parent_that_gats_s_own_list_lacks_too_is_refused(
+    newer_lists: respx.Route,
+    filters: dict[str, str],
+    opening: str,
+    said: str,
+    closing: str,
+    sent: list[str],
+) -> None:
+    """The refusal names GATS's list and the day it was read, says what was sent and names the
+    closest codes of that list, a newer one first, and a region is refused before the countries
+    are requested. It names no packaged list and no ``origin``, since GATS's own was read
+    (sdk-core ADR-0074, decision 2)."""
+    with pytest.raises(UnknownCode) as info:
+        tasks.list_countries(**filters, origin="upstream")
+    fetched = info.value.fetched
+    assert fetched == _entry_time(OWN[sent[-1]])
+    message = info.value.message
+    assert message.startswith(opening.format(day=f"{fetched:%Y-%m-%d}") + said)
+    assert message.endswith(closing)
+    assert "packaged" not in message
+    assert "origin" not in message
+    assert info.value.source == "usda-gats"
+    assert sent_urls(newer_lists) == [OWN[task] for task in sent]
+
+
+@pytest.mark.parametrize(
+    ("bad", "words"),
+    [
+        ({"origin": "live"}, "origin must be 'packaged'"),
+        ({"search": 2}, "search must be text, got 2"),
+        ({"region_code": 77}, REGION_AS_TEXT),
+        ({"region_code": [NEWER_REGION]}, REGION_AS_TEXT),
+        ({"country_parent_code": 9}, "country_parent_code must be a two-character GATS country"),
+        ({"country_parent_code": "CHN"}, "It is an ISO or GENC code"),
+    ],
+    ids=["origin", "search", "region_type", "region_list", "parent_type", "parent_iso"],
+)
+def test_a_bad_argument_beside_a_newer_region_or_parent_sends_no_request(
+    newer_lists: respx.Route, bad: dict[str, object], words: str
+) -> None:
+    """Every check that sends nothing comes before the first look-up, so that its refusal says
+    truly that nothing was sent (conventions §5; sdk-core ADR-0074)."""
+    newer = {"region_code": NEWER_REGION, "country_parent_code": NEWER_COUNTRY}
+    with pytest.raises(InvalidRequestError, match=re.escape(words)) as info:
+        tasks.list_countries(**{**newer, "origin": "upstream", **bad})  # type: ignore[arg-type]
+    assert "Nothing was sent." in info.value.message
+    assert NEWER_BY_ORIGIN not in info.value.message
+    assert not newer_lists.calls
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [{"search": 2}, {"hs6_code": "03.04"}, {"origin": "live"}],
+    ids=["search", "hs6", "origin"],
+)
+def test_a_bad_filter_of_the_hs6_codes_sends_no_request_for_gats_s_own_list(
+    newer_lists: respx.Route, bad: dict[str, object]
+) -> None:
+    with pytest.raises(InvalidRequestError, match=r"Nothing was sent\."):
+        tasks.list_hs6_commodities(**{"origin": "upstream", **bad})  # type: ignore[arg-type]
+    assert not newer_lists.calls
+
+
+@pytest.mark.parametrize(
+    ("filters", "listed"),
+    [
+        ({"region_code": NEWER_REGION}, "regions"),
+        ({"country_parent_code": NEWER_COUNTRY}, "countries"),
+    ],
+    ids=["region", "parent"],
+)
+def test_the_packaged_lists_refuse_as_before_beside_gats_s_own(
+    newer_lists: respx.Route, filters: dict[str, str], listed: str
+) -> None:
+    """Once GATS's own lists are kept, a call under ``packaged`` still refuses the newer code by
+    core's synchronous check, sends nothing and names the way to look the code up (sdk-core
+    ADR-0074, decision 3)."""
+    assert tasks.list_countries(**filters, origin="upstream").data
+    sent = newer_lists.call_count
+    with pytest.raises(UnknownCode, match=f"in the packaged {listed} list") as info:
+        tasks.list_countries(**filters)  # type: ignore[arg-type]
+    assert info.value.fetched == _fetched(listed)
+    assert "Nothing was sent." in info.value.message
+    assert NEWER_BY_ORIGIN in info.value.message
+    assert newer_lists.call_count == sent
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("task", "wrapper"), [(task, wrapper) for task, _, wrapper, *_ in LISTS], ids=IDS
+)
+async def test_gats_s_own_list_reaches_an_agent_as_the_packaged_one_does(
+    replay_fixture: ReplayFixture, task: str, wrapper: str
+) -> None:
+    """The tool's schema names the two values and the default, and the answer is cut, or not, as
+    the packaged one is, with the same note."""
+    route = replay_fixture(wrapper, "all")
+    tool = f"usda_gats_{task}"
+    tools = {listed.name: listed for listed in await server.list_tools()}
+    schema = tools[tool].input_schema["properties"]["origin"]
+    assert (schema["enum"], schema["default"]) == (["packaged", "upstream"], "packaged")
+    packaged = await mcp_call(server, tool, {})
+    assert not route.calls
+    payload = await mcp_call(server, tool, {"origin": "upstream"})
+    assert payload["data"] == packaged["data"]
+    assert payload.get("note") == packaged.get("note")
+    assert ("note" in payload) is (task not in WHOLE)
+    assert payload["meta"]["request"] == {"origin": "upstream"}
+    assert route.call_count == 1
+
+
+@pytest.mark.anyio
+async def test_the_next_hs6_rows_of_gats_s_own_list_come_from_the_cache(
+    newer_lists: respx.Route,
+) -> None:
+    """The tool pages, since the response cache holds GATS's own list for its day: ``offset``
+    answers the last rows, the newer code among them, without a request (sdk-core ADR-0061,
+    decision 9; ADR-0074)."""
+    tool = "usda_gats_list_hs6_commodities"
+    first = await mcp_call(server, tool, {"origin": "upstream"})
+    assert f" of 2910 rows (cap: 200 rows or 65536 bytes); {HS6_NOTE}; " in first["note"]
+    last = await mcp_call(server, tool, {"origin": "upstream", "offset": 2900})
+    assert [row["hs6_code"] for row in last["data"]][-1] == "020140"
+    assert len(last["data"]) == 10
+    assert sent_urls(newer_lists) == [OWN["list_hs6_commodities"]]
+
+
+def test_gats_s_own_list_over_http(newer_lists: respx.Route) -> None:
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from xippios.usda.gats.http import router
+
+    app = FastAPI()
+    app.include_router(router)
+    http = TestClient(app)
+    answer = http.get(
+        "/usda-gats/list_countries", params={"region_code": NEWER_REGION, "origin": "upstream"}
+    )
+    assert answer.status_code == 200, answer.text
+    assert [row["country_code"] for row in answer.json()["data"]] == [NEWER_COUNTRY]
+    assert answer.json()["meta"]["request"] == {"region_code": NEWER_REGION, "origin": "upstream"}
+    assert sent_urls(newer_lists) == [OWN["list_regions"], OWN["list_countries"]]
+
+
+@pytest.mark.parametrize(
+    ("task", "name", "endpoint"), [(task, name, end) for task, name, _, end, *_ in LISTS], ids=IDS
+)
+def test_each_list_tool_states_its_requests_and_its_times(
+    task: str, name: str, endpoint: str
+) -> None:
+    """The description an agent reads says which list answers, what a call sends under each
+    ``origin``, retries counted, how long GATS's list is kept and what ``meta.retrieved_at`` is
+    then (conventions §4, §8). The tests above hold what it states. The family check holds each
+    text under 1,000 characters."""
+    from xippios.core.mcp.server import _description
+
+    description = " ".join(_description(getattr(tasks, task)).split())
+    attempts = client.config.retry.max_attempts
+    most, unit, kept = (
+        (2, "requests", "each list") if task == "list_countries" else (1, "request", "the list")
+    )
+    assert (
+        f"Answered from ``{endpoint}`` as packaged with this version (``reference/{name}.json``), "
+        'without an upstream call, or with ``origin="upstream"`` from GATS\'s own list: one '
+        f"call then sends at most {most} {unit}, {most * attempts} attempts with retries, and "
+        f"{kept} is kept a day."
+    ) in description
+    assert (
+        "``meta.retrieved_at`` is when the package fetched its list, or when GATS's own was read;"
+    ) in description
+    assert len(description) < 1000
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("task", "kind"),
+    list(zip(IDS, ["region", "country", "code", "unit", "district"], strict=True)),
+    ids=IDS,
+)
+async def test_the_line_of_origin_states_its_two_values(task: str, kind: str) -> None:
+    """The line under ``Args:`` says what each value asks and that another one is refused."""
+    tools = {tool.name: tool for tool in await server.list_tools()}
+    schema = tools[f"usda_gats_{task}"].input_schema["properties"]["origin"]
+    assert " ".join(schema["description"].split()) == (
+        'The list that answers: ``"packaged"``, the list shipped with this version, with no '
+        'request and no key, or ``"upstream"``, GATS\'s own list, read with the key by one '
+        f"request and kept a day, for a {kind} that GATS added since. Any other value is refused "
+        "before any request."
+    )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    ("argument", "states"),
+    [
+        (
+            "region_code",
+            "a code that the packaged regions list lacks is refused, naming the closest "
+            '(``"r05"`` names ``"R05"``), before any request; with ``origin="upstream"`` it costs '
+            "one request for GATS's own list of regions, kept a day, and is refused, naming the "
+            "closest, where that list lacks it too, before the countries are requested.",
+        ),
+        (
+            "country_parent_code",
+            "a code that the packaged countries list lacks is refused, naming the closest "
+            '(``"as"`` names ``"AS"``), before any request; with ``origin="upstream"`` it is '
+            "looked up in GATS's own list of countries, the one that answers, and refused, naming "
+            "the closest, where that list lacks it too.",
+        ),
+    ],
+)
+async def test_the_lines_of_region_and_parent_state_their_check_and_their_look_up(
+    argument: str, states: str
+) -> None:
+    """Under ``packaged`` a code that the packaged list lacks is refused, and under ``upstream``
+    it is looked up in GATS's own (sdk-core ADR-0074, decisions 3 and 5)."""
+    tools = {tool.name: tool for tool in await server.list_tools()}
+    schema = tools["usda_gats_list_countries"].input_schema["properties"][argument]
+    assert states in " ".join(schema["description"].split())

@@ -18,9 +18,10 @@ code of GATS's own whatever its list holds by now, a value of another type and a
 code, is refused without a request: ``validate_country_code``, which checks a country code
 against the packaged ``countries``, and ``validate_customs_district_id``, which checks a
 district against the packaged ``customsDistricts``, refuse it, and the tasks leave their refusal
-of any other code to the look-up. ``list_countries``, which sends nothing, refuses by
-``validate_country_code`` alone. An ISO or GENC code several listed codes share,
-``shared_three_letter_code``, is named with the reporters of a UN Trade release list first.
+of any other code to the look-up. ``list_countries`` does so under ``origin="upstream"``; under
+``"packaged"`` it sends nothing and refuses by the packaged lists alone. An ISO or GENC code
+several listed codes share, ``shared_three_letter_code``, is named with the reporters of a UN
+Trade release list first.
 ``closest_hs6_codes`` ranks the codes that the refusal of a six-digit HS6 code names.
 
 A Census month after the ``discontinuedOn`` of a code that is no other code's parent is a period
@@ -37,7 +38,7 @@ look-ups among them.
 Refresh policy: ``/refresh-reference-data`` runs as a PR of its own before the release
 PR, never inside it (conventions §12), and whenever the nightly comparison with GATS's lists
 names a code that a packaged list lacks: until then a newer code costs each process one request
-for its list a day, and the ``list_*`` tasks do not show it.
+for its list a day, and the ``list_*`` tasks show it under ``origin="upstream"`` alone.
 """
 
 import functools
@@ -107,7 +108,8 @@ the names of every country code an answer carries (sdk-core ADR-0045, ADR-0067, 
 REGIONS: PackagedCodes = PackagedList.load(PACKAGE, "regions").codes(
     "regionCode", "regionName", source=SOURCE
 )
-"""The packaged regions list, which names a country's ``region_code``."""
+"""The packaged regions list: the check and the look-up of ``region_code`` and the names of the
+regions."""
 
 HS6_CODES: PackagedCodes = PackagedList.load(PACKAGE, "HS6Commodities").codes(
     "hS6Code", "commodityName", source=SOURCE
@@ -256,8 +258,9 @@ def validate_country_code(
     The check of every code a task takes from that list, which sends nothing: the Census
     ``partner_code``, the UN Trade ``reporter_code``, the UN Trade ``partner_country_code``
     filter and the ``country_parent_code`` filter of ``list_countries``. That filter's refusal is
-    its own; the data tasks raise this one for a value that is no text or an ISO or GENC code
-    alone, and look any other code that the packaged list lacks up in GATS's own list
+    this one where the packaged list answers; the data tasks, and ``list_countries`` under
+    ``origin="upstream"``, raise it for a value that is no text or an ISO or GENC code alone, and
+    look any other code that the packaged list lacks up in GATS's own list
     (``tasks._check_country``).
 
     Every listed code passes, the 26 with a ``discontinuedOn`` month included. Only the Census
@@ -659,8 +662,8 @@ def validate_hs6_prefix(hs6_code: str, *, hint: str = f"{HS6_TASK} lists the cod
     """Check that an HS6 filter is 1 to 6 ASCII digits as text: a full code or a prefix.
 
     The shape alone, as ``validate_hs10_code`` checks an HS10 filter: the filter of
-    ``list_hs6_commodities`` keeps the packaged codes that start with it, so a code or a
-    prefix the list lacks selects nothing, an empty list. The UN Trade tasks run it before any
+    ``list_hs6_commodities`` keeps the codes that start with it, so a code or a prefix that the
+    list lacks selects nothing, an empty list. The UN Trade tasks run it before any
     request and then look a full code that the packaged list lacks up in GATS's own list
     (``tasks._look_up_hs6``). Digits only: a dot or a space would match nothing.
 

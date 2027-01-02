@@ -1,18 +1,17 @@
 """Live smoke tests: skipped unless XIPPIOS_LIVE_TESTS=1 (conventions §10).
 
-Each task that sends a request has a live smoke test, eighteen of the twenty-three tasks:
-the six Census data tasks, the three Census series and the three customs-district series,
-``get_census_release_dates``, the three UN Trade data tasks, ``get_un_release_dates`` and
-``list_commodities``. The Census data tasks ask for Iceland (``"IC"``), a listed partner
-with modest trade, so the nightly run stays light, in the newest month of their flow's
-release list, which ``get_census_release_dates`` reads, so that a month just released is
-asked for the night after: the exports, re-exports and their district and series forms take
-the exports list's newest month, the imports forms the imports list's. The Census export
-series asks for the three months up to it, each other series for the two. ``vintage`` of the
-exports and imports tasks and their Census series is a month's release time as upstream
-writes it, a date and a time without a zone, and the re-export and customs-district tasks
-and series leave it empty, since the list they read is another flow's, as
-``get_un_reexports`` does; ``get_census_release_dates`` carries its list's newest release as
+Each of the twenty-three tasks has a live smoke test: the six Census data tasks, the three
+Census series and the three customs-district series, ``get_census_release_dates``, the three
+UN Trade data tasks, ``get_un_release_dates`` and the six list tasks. The Census data tasks
+ask for Iceland (``"IC"``), a listed partner with modest trade, so the nightly run stays
+light, in the newest month of their flow's release list, which ``get_census_release_dates``
+reads, so that a month just released is asked for the night after: the exports, re-exports and
+their district and series forms take the exports list's newest month, the imports forms the
+imports list's. The Census export series asks for the three months up to it, each other series
+for the two. ``vintage`` of the exports and imports tasks and their Census series is a month's
+release time as upstream writes it, a date and a time without a zone, and the re-export and
+customs-district tasks and series leave it empty, since the list they read is another flow's,
+as ``get_un_reexports`` does; ``get_census_release_dates`` carries its list's newest release as
 ``vintage``, and ``get_un_release_dates`` none, its feed being frozen. Both release-date
 tasks are called with ``"X"`` and with ``"M"``. The UN Trade tasks ask for the
 reporter-years the fixtures hold, all of statistical year 2019: Iceland's exports of chapter
@@ -20,9 +19,12 @@ reporter-years the fixtures hold, all of statistical year 2019: Iceland's export
 Principe's years in the two release lists. The UN Trade feed is frozen, its newest release
 dated 2021-01-18 as recorded on 2026-10-26, so these tests assert what the answers show,
 codes from the packaged lists included, and never newer data. ``list_commodities`` fetches
-the HS10 list live, one call of about 7.6 MB. One call each passes ``customs_district_id``,
-the UN Trade ``partner_country_code`` and the ``product_type`` of ``list_commodities``, each
-on an answer the client's cache holds.
+the HS10 list live, one call of about 7.6 MB. One call each passes ``customs_district_id``
+and the UN Trade ``partner_country_code``, each on an answer the client's cache holds, and the
+``product_type`` of ``list_commodities``, on the HS10 list as the package keeps it for a day.
+The five other list tasks, ``list_regions``, ``list_countries``, ``list_hs6_commodities``,
+``list_units_of_measure`` and ``list_customs_districts``, are called with
+``origin="upstream"``, since under ``"packaged"`` they send no request.
 
 Three tests send through the ``api/`` wrappers, which check nothing, the requests that the
 argument checks rest on, as ``docs/upstream/OBSERVED.md`` notes them: the unknown partner
@@ -39,29 +41,29 @@ re-exports of the newest month, which the call with ``customs_district_id`` and 
 series read from the cache, and of the month before it, which the district series ask for;
 the HS10 list, kept for a day; the 2 UN Trade release lists and the 3 reporter-years, kept
 for a day, which answer ``get_un_release_dates`` and the call with ``partner_country_code``
-too; the 3 requests of the wrappers; and the 5 packaged lists. Where every read is answered
+too; the 3 requests of the wrappers; and the 5 packaged lists, kept for a day, each of which
+answers its comparison below and the test of its list task. Where every read is answered
 within core's four attempts of a read, at most 116 are sent, four for each request, since
 core retries a 5xx, a 429 or a transport failure of month 13 as of any read and its 404 only
 ends the attempts, and where more than the cache's 300 s pass between a month's first read
 and its next, the newest month of each series and the customs-district month of the filter's
 call are sent again: 36 requests, at most 144. The cache keeps an answer of HTTP 200 alone,
 so a read that fails for good is sent again by each later test that reads it, while a test
-stops at its first failed read: where every request fails, each of the 30 tests, the 5
-comparisons of the packaged lists among them, sends four attempts, 120 in all, as
+stops at its first failed read: where every request fails, each of the 35 tests, the 5
+comparisons of the packaged lists among them, sends four attempts, 140 in all, as
 ``tests/test_live_count.py`` holds offline. An answer over the cache's 16 MiB is not stored,
 so a test that reads its path twice sends it twice; where every answer stays within it,
 whatever the answers' statuses and however long the run, no test sends more than four
-attempts for each path it reads, 56 paths over the 30 tests, so no run sends more than 224.
+attempts for each path it reads, 61 paths over the 35 tests, so no run sends more than 244.
 
-The five other list tasks, ``list_regions``, ``list_countries``, ``list_hs6_commodities``,
-``list_units_of_measure`` and ``list_customs_districts``, answer from the packaged lists and
-send no request, so no live test calls them: their data is held against upstream by core's
-nightly comparison of the packaged lists, which fetches each list of ``LIVE_LISTS`` through
+Core's nightly comparison of the packaged lists fetches each list of ``LIVE_LISTS`` through
 its wrapper, one keyed call each, and fails on a code gone, new or changed, naming the codes
 and never a record (sdk-core ADR-0055), the signal to run ``/refresh-reference-data``. The
-tests record what they answered as test properties (``--junitxml`` shows them), never a key.
-Core's testing plugin prints the run's requests as ``requests sent by the live run: <n>``,
-every attempt counted, the count in the log of ``live.yml`` that ``/release-prep`` cites.
+tests of the five list tasks hold the reading alone, so a code that GATS added fails none of
+them. The tests record what they answered as test properties (``--junitxml`` shows them),
+never a key. Core's testing plugin prints the run's requests as ``requests sent by the live
+run: <n>``, every attempt counted, the count in the log of ``live.yml`` that
+``/release-prep`` cites.
 """
 
 import re
@@ -70,11 +72,12 @@ from datetime import datetime
 from typing import Any
 
 import pytest
-from xippios.core import NotFoundError, PackagedCodes, ResultMeta
+from xippios.core import NotFoundError, PackagedCodes, Result, ResultMeta
 from xippios.core.testing.live import *  # noqa: F403
 from xippios.usda.fas import Gateway
 
 from xippios.usda.gats import api, tasks
+from xippios.usda.gats.enums import UnitOfMeasureId
 from xippios.usda.gats.models import ProductType
 from xippios.usda.gats.params import (
     COUNTRIES,
@@ -397,6 +400,68 @@ async def test_list_commodities_live(record_property: Callable[[str, object], No
     assert {c.product_type for c in imports.data} == {"M"}
     record_property("records", len(result.data))
     record_property("imports", len(imports.data))
+
+
+def _read_from_gats(result: Result[Any], codes: PackagedCodes) -> None:
+    """``result`` is GATS's own list and not the packaged one: it says so in ``meta.request``,
+    and ``meta.retrieved_at`` is later than the time the package fetched its list."""
+    assert result.data
+    assert result.meta.request["origin"] == "upstream"
+    assert result.meta.retrieved_at > codes.packaged.fetched
+    assert result.meta.endpoint == codes.packaged.endpoint
+    assert (result.meta.vintage, result.meta.published_at) == (None, None)
+
+
+async def test_list_regions_from_gats_live(
+    record_property: Callable[[str, object], None],
+) -> None:
+    """GATS's own regions, the list that the comparison of the packaged one read."""
+    result = await tasks.list_regions_async(origin="upstream")
+    _read_from_gats(result, REGIONS)
+    assert "R05" in {r.region_code for r in result.data}
+    record_property("records", len(result.data))
+
+
+async def test_list_countries_from_gats_live(
+    record_property: Callable[[str, object], None],
+) -> None:
+    """GATS's own countries of a region that the packaged list holds, so that no look-up reads
+    the regions list."""
+    result = await tasks.list_countries_async(region_code="R05", origin="upstream")
+    _read_from_gats(result, COUNTRIES)
+    assert {c.region_code for c in result.data} == {"R05"}
+    assert {"CA", "MX", "US"} <= {c.country_code for c in result.data}
+    record_property("records", len(result.data))
+
+
+async def test_list_hs6_commodities_from_gats_live(
+    record_property: Callable[[str, object], None],
+) -> None:
+    """GATS's own HS6 codes of chapter 10, cereals."""
+    result = await tasks.list_hs6_commodities_async(hs6_code="10", origin="upstream")
+    _read_from_gats(result, HS6_CODES)
+    assert all(c.hs6_code.startswith("10") for c in result.data)
+    record_property("records", len(result.data))
+
+
+async def test_list_units_of_measure_from_gats_live(
+    record_property: Callable[[str, object], None],
+) -> None:
+    """GATS's own units of measure, kilograms among them."""
+    result = await tasks.list_units_of_measure_async(origin="upstream")
+    _read_from_gats(result, UNITS)
+    assert UnitOfMeasureId.KILOGRAMS in {u.unit_of_measure_id for u in result.data}
+    record_property("records", len(result.data))
+
+
+async def test_list_customs_districts_from_gats_live(
+    record_property: Callable[[str, object], None],
+) -> None:
+    """GATS's own customs districts, New York among them."""
+    result = await tasks.list_customs_districts_async(origin="upstream")
+    _read_from_gats(result, DISTRICTS)
+    assert NEW_YORK in {d.customs_district_id for d in result.data}
+    record_property("records", len(result.data))
 
 
 UN_YEAR = 2019

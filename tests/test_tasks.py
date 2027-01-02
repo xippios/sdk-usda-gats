@@ -500,6 +500,7 @@ _UN = (
     "hs6_code: str | None = None"
 )
 _PRODUCT_TYPE = "product_type: xippios.usda.gats.models.ProductType"
+_ORIGIN = "origin: Literal['packaged', 'upstream'] = 'packaged'"
 CALL_FORMS = {
     "get_census_exports": f"({_MONTH})",
     "get_census_imports": f"({_MONTH})",
@@ -529,17 +530,20 @@ CALL_FORMS = {
     ),
     "list_countries": (
         "(*, region_code: str | None = None, search: str | None = None, "
-        "country_parent_code: str | None = None)"
+        f"country_parent_code: str | None = None, {_ORIGIN})"
     ),
-    "list_customs_districts": "()",
-    "list_hs6_commodities": "(*, search: str | None = None, hs6_code: str | None = None)",
-    "list_regions": "()",
-    "list_units_of_measure": "()",
+    "list_customs_districts": f"(*, {_ORIGIN})",
+    "list_hs6_commodities": (
+        f"(*, search: str | None = None, hs6_code: str | None = None, {_ORIGIN})"
+    ),
+    "list_regions": f"(*, {_ORIGIN})",
+    "list_units_of_measure": f"(*, {_ORIGIN})",
 }
 """The arguments of each task, its return left out: those that identify a record positional
 in the order of upstream's path, every filter and every argument of the package's own
-keyword-only, the four filters that read a field named after it and the Census list's
-``since``, a vintage taken back (sdk-core ADR-0061, decisions 2, 4 and 5;
+keyword-only, the four filters that read a field named after it, the Census list's
+``since``, a vintage taken back, and the ``origin`` of the five packaged lists (sdk-core
+ADR-0061, decisions 2, 4 and 5, and ADR-0074, decision 5;
 https://github.com/xippios/sdk-usda-esr/issues/60, part 1)."""
 
 

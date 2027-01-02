@@ -47,27 +47,40 @@ def over_rate_limit() -> httpx.Response:
 
 @pytest.fixture
 def newer_lists(respx_mock: respx.MockRouter) -> respx.Route:
-    """GATS's lists of countries, of customs districts and of HS6 codes with a code that GATS
-    added since, one route for the three, whose ``sent_urls`` names the lists that a test's
-    calls read.
+    """GATS's five lists that the package ships, each with a code that GATS added since, one
+    route for the five, whose ``sent_urls`` names the lists that a test's calls read.
 
-    NOT RECORDED: the recorded answers ``get_countries/all``, ``get_customs_districts/all`` and
-    ``get_hs6_commodities/all``, each with one record added in memory, country ``Q9``, customs
-    district 62 and HS6 code ``020140``, which neither GATS's list nor the packaged one holds
-    (conventions §10, kind 4). ``test_tasks.py`` looks the three up.
+    NOT RECORDED: the recorded answer ``all`` of each list's wrapper with one record added in
+    memory, region ``R77``, country ``Q9`` of that region, HS6 code ``020140``, unit 108 and
+    customs district 62, which neither GATS's list nor the packaged one holds (conventions §10,
+    kind 4). ``test_tasks.py`` looks the country, the district and the HS6 code up, and
+    ``test_lists.py`` lists all five.
     """
     added: dict[str, tuple[str, dict[str, object]]] = {
+        "/api/gats/regions": (
+            "get_regions",
+            {"regionCode": "R77", "regionName": "Region Added Since"},
+        ),
         "/api/gats/countries": (
             "get_countries",
             {
                 "countryCode": "Q9",
-                "regionCode": "R05",
+                "regionCode": "R77",
                 "countryParentCode": "Q9",
                 "countryName": "Country Added Since",
                 "description": None,
                 "isO3Code": "X99",
                 "discontinuedOn": None,
                 "gencCode": None,
+            },
+        ),
+        "/api/gats/unitsOfMeasure": (
+            "get_units_of_measure",
+            {
+                "unitOfMeasureId": 108,
+                "unitOfMeasureCode": "UAS",
+                "unitOfMeasureName": "Unit Added Since",
+                "unitOfMeasureDescription": "Unit Added Since",
             },
         ),
         "/api/gats/customsDistricts": (

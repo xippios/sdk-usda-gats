@@ -51,7 +51,7 @@ whatever its list holds by now (``_check_country``). Each list is one request mo
 that a task's description states. After a look-up a refusal of the task's own, and the note that
 answers a leaf's month, name each newer code with the list of GATS's own in which it was looked
 up (``_looked_up``). ``list_countries``, ``list_customs_districts`` and ``list_hs6_commodities``
-show the packaged lists and no newer code.
+show a newer code under ``origin="upstream"`` alone (the last paragraph below).
 
 Release metadata. ``meta.vintage`` of ``get_census_exports`` and ``get_census_imports`` is
 ``releaseTimeStamp`` of the month's record in its release list, as upstream states it
@@ -185,33 +185,38 @@ months and years and the frozen UN Trade feed. What a caller needs of them stand
 in each task's docstring.
 
 The ``list_*`` tasks but one answer from the five lists packaged under ``reference/`` and
-make no upstream call, through core's ``PackagedList`` (sdk-core ADR-0041, decision 1):
-``meta.endpoint`` is the operation the list was fetched from (``"GATSData_GetCountries"``),
-``meta.retrieved_at`` is when the package fetched it, the file's ``fetched``, the UTC
-time of the fetch to the second (``"2026-10-28T19:22:40Z"`` for the countries), and
-``meta.vintage`` stays empty: upstream gives these lists no version identifier, and a
-fetch date is none. ``list_commodities`` is the exception: the HS10 list, 24,936 records and
-7.6 MB, is not packaged, so it makes one live request (``GATSData_GetCommodities``),
-which the client keeps for a day (``_client.COMMODITIES_TTL``); its ``meta.retrieved_at``
-is when the list was fetched, from the cache's stored time on a hit, and ``vintage``
-stays empty. The lists' filters (``search``, ``region_code``, ``country_parent_code``,
-``hs6_code``, ``hs10_code``, ``product_type``) only select records, which keep upstream's
-order and values;
-``meta.request`` carries those given and leaves out one not given. ``meta.total`` stays
-unset: upstream reports no count. A filter that no record can match is refused rather than
-answered with an empty list (https://github.com/xippios/sdk-usda-gats/issues/31): a
-``region_code`` the packaged regions list lacks, before any request and naming the closest,
-since each of the 15 packaged regions holds a packaged country, a ``country_parent_code``
-the packaged countries list lacks, the same way, since every ``countryParentCode`` is a
-listed code, and a ``product_type`` that no record of the HS10 list carries, once the list
-is read, naming the four it carries. A listed code that no record names as its parent, a
-child such as ``A2``, keeps no country.
+make no upstream call, or under ``origin="upstream"`` from GATS's own list, one request that
+the client's cache keeps a day (``_listed``; conventions §4; sdk-core ADR-0074, decision 5;
+https://github.com/xippios/sdk-usda-gats/issues/41). Core's ``PackagedList`` reads the file and
+builds ``meta`` (sdk-core ADR-0041, decision 1): ``meta.endpoint`` is the operation the list was
+fetched from (``"GATSData_GetCountries"``), ``meta.retrieved_at`` is when the package fetched
+it, the file's ``fetched``, a UTC time to the second that the table of ``reference/README.md``
+lists, or under ``upstream`` when GATS's own list was read, and ``meta.vintage`` stays empty:
+upstream gives these lists no version identifier, and a fetch date is none. No docstring states
+the day of the fetch, which the next refresh would leave false. ``list_commodities`` is the
+exception: the HS10 list, 24,936 records and 7.6 MB, is not packaged, so it takes no ``origin``
+and makes one live request (``GATSData_GetCommodities``), whose parsed records core's
+``ParsedKeep`` keeps for a day (``api.get_commodities``); its ``meta.retrieved_at`` is when the
+list was read, for a call that the kept list answers too, and ``vintage`` stays empty. The
+lists' filters (``search``, ``region_code``, ``country_parent_code``, ``hs6_code``,
+``hs10_code``, ``product_type``) only select records, which keep upstream's order and values;
+``meta.request`` carries those given and leaves out one not given, and carries ``origin`` where
+it is ``upstream``. ``meta.total`` stays unset: upstream reports no count. A filter that no
+record can match is refused rather than answered with an empty list
+(https://github.com/xippios/sdk-usda-gats/issues/31): a ``region_code`` that the regions list
+lacks and a ``country_parent_code`` that the countries list lacks, naming the closest, and a
+``product_type`` that no record of the HS10 list carries, once the list is read, naming the four
+it carries. Under ``packaged`` the packaged list decides before any request; under ``upstream``
+a region that it lacks is looked up in GATS's own regions first, and a parent in the countries
+that then answer, so the call sends at most two requests (``_look_up_region``,
+``_look_up_country``). A listed code that no record names as its parent, a child such as
+``A2``, keeps no country.
 """
 
 import contextlib
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from datetime import datetime
-from typing import Protocol
+from typing import Literal, Protocol, get_args
 
 from xippios.core import (
     Answer,
@@ -224,6 +229,7 @@ from xippios.core import (
     ResultCap,
     ResultMeta,
     UnknownCode,
+    UpstreamModel,
     XippiosError,
     closest,
     fetch_periods,
@@ -239,6 +245,7 @@ from xippios.usda.gats.api.get_commodities import COMMODITIES
 from xippios.usda.gats.errors import (
     DISTRICT_REASON,
     HS6_REASON,
+    NEWER_BY_ORIGIN,
     PARENT_REASON,
     PARTNER_REASON,
     REGION_REASON,
@@ -484,8 +491,10 @@ default bounds with a note naming ``reporter_code`` and ``statistical_year``: th
 and 88 of 2017's as recorded; one reporter (31 years for Iceland) or one year (32
 reporters for 2019) fits. ``list_countries`` is a reference list an agent needs whole: 322 codes,
 past the default 200 rows, and about 57 KB of compact JSON, so its cap of 400 rows or
-100,000 bytes lets it through whole, with a note naming its filters for a list that
-outgrows it. ``list_hs6_commodities`` (2,909 codes, about 0.7 MB) and
+100,000 bytes lets it through whole, GATS's own list under ``origin="upstream"`` too, with a
+note naming its filters for a list that outgrows it. ``list_hs6_commodities`` (2,909 codes,
+about 0.7 MB, which the client's cache keeps a day where GATS's own list answers, so that
+``offset`` sends no request under either ``origin``) and
 ``list_commodities`` (24,936 records, about 7 MB) are too large to serve whole: they keep
 the default bounds with notes naming their filters, ``search`` and ``hs6_code`` for the
 HS6 list. ``list_regions`` (15),
@@ -2572,50 +2581,174 @@ def _search(search: str | None) -> str | None:
     return search
 
 
-async def list_regions_async() -> Result[list[Region]]:
+Origin = Literal["packaged", "upstream"]
+"""The list that a ``list_*`` task answers from, the packaged one or GATS's own (conventions §1,
+§4; sdk-core ADR-0074, decision 5)."""
+
+
+def _check_origin(origin: object) -> None:
+    """Refuse an ``origin`` that is neither of its two values, before any request of the call.
+
+    Raises:
+        InvalidRequestError: The value is another one. The message names the two and says that
+            nothing was sent.
+    """
+    if origin not in get_args(Origin):
+        raise InvalidRequestError(
+            "origin must be 'packaged' (the list shipped with this version) or 'upstream' "
+            f"(GATS's own list), got {origin!r}. Nothing was sent.",
+            source=SOURCE,
+        )
+
+
+async def _listed[M: UpstreamModel](
+    name: str,
+    model: type[M],
+    fetch: Callable[[], Awaitable[Answer[list[M]]]],
+    *,
+    origin: Origin,
+    request: Mapping[str, str | None],
+) -> tuple[list[M], ResultMeta]:
+    """The records of the list that ``origin`` names, in upstream's order, and their ``meta``.
+
+    ``packaged`` reads the package's file and sends nothing. ``upstream`` reads GATS's own list
+    through its wrapper, one request, and the client's cache keeps it a day
+    (``_client.PACKAGED_LISTS_PATHS``), so ``meta.retrieved_at`` is the time of that read for a
+    call that the cache answers too (sdk-core ADR-0037, decision 5). ``meta.request`` then names
+    ``origin``, by which a caller repeats the call, and ``packaged`` leaves it out as before.
+
+    Args:
+        name: The packaged file, e.g. ``"countries"``.
+        model: The record's model, e.g. ``Country``.
+        fetch: The list's wrapper, e.g. ``api.get_countries``.
+        origin: The task's ``origin``, which ``_check_origin`` passed.
+        request: The task's filters, e.g. ``{"search": "wheat"}``.
+    """
+    packaged = PackagedList.load(PACKAGE, name)
+    if origin == "packaged":
+        return packaged.parse(model, source=SOURCE), packaged.meta(SOURCE, request=request)
+    answer = await fetch()
+    meta = ResultMeta(
+        source=SOURCE,
+        endpoint=packaged.endpoint,
+        retrieved_at=answer.retrieved_at,
+        request={**request, "origin": origin},
+    )
+    return answer.payload, meta
+
+
+def _check_region(region_code: str, reason: str) -> None:
+    """Check a region against the packaged ``regions`` list, its refusal ending with ``reason``.
+
+    A value that is no text is refused here, since core's ``check`` takes a list of codes too,
+    while ``list_countries`` compares one region.
+    """
+    if not isinstance(region_code, str):
+        raise InvalidRequestError(
+            'region_code must be one GATS region code as text, such as "R05" (North America), '
+            f"got {region_code!r}. Nothing was sent. {REGIONS_TASK} lists them.",
+            source=SOURCE,
+        )
+    REGIONS.check(
+        "region_code", region_code, otherwise=f"{REGIONS_TASK} lists them.", reason=reason
+    )
+
+
+def _check_country_filters(
+    region_code: str | None, country_parent_code: str | None, origin: Origin
+) -> None:
+    """The two code filters of ``list_countries``, those given, before any request.
+
+    What no list of GATS's holds is refused under either ``origin``: a value that is no text, and
+    an ISO or GENC code as the parent (``_check_country``). Any other code that the packaged list
+    lacks is refused under ``packaged``, which sends nothing, with the way to look it up
+    (``errors.NEWER_BY_ORIGIN``), and left to the look-up under ``upstream`` (sdk-core ADR-0074,
+    decision 3).
+    """
+    if region_code is not None:
+        with contextlib.suppress(UnknownCode):
+            _check_region(region_code, REGION_REASON)
+        if origin == "packaged":
+            _check_region(region_code, f"{REGION_REASON} {NEWER_BY_ORIGIN}")
+    if country_parent_code is not None:
+        _check_country(country_parent_code, "country_parent_code", PARENT_REASON)
+        if origin == "packaged":
+            validate_country_code(
+                country_parent_code,
+                "country_parent_code",
+                reason=f"{PARENT_REASON} {NEWER_BY_ORIGIN}",
+            )
+
+
+async def _look_up_region(region_code: str) -> None:
+    """Refuse a region that neither the packaged list nor GATS's own holds.
+
+    As ``_look_up_country`` does, for ``list_countries`` under ``origin="upstream"`` alone, and
+    before the countries are requested.
+    """
+    await REGIONS.look_up(
+        "region_code",
+        region_code,
+        api.get_regions,
+        otherwise=f"{REGIONS_TASK} lists them.",
+        reason=REGION_REASON,
+    )
+
+
+async def list_regions_async(*, origin: Origin = "packaged") -> Result[list[Region]]:
     """List GATS's regions with their codes, the values region_code of list_countries takes.
 
     Answered from ``GATSData_GetRegions`` as packaged with this version
-    (``reference/regions.json``), without an upstream call: 15 regions when packaged, in
-    upstream order, from ``"R05"`` North America, ``"R10"`` Caribbean and ``"R25"``
-    European Union-27 to ``"R40"`` East Asia, ``"R70"`` Oceania and ``"R99"``
-    Miscellaneous Designated Areas. Every country's ``region_code`` is one of them.
-    ``meta.retrieved_at`` is when the package fetched the list (2026-10-28);
-    ``meta.vintage`` stays empty.
+    (``reference/regions.json``), without an upstream call, or with ``origin="upstream"``
+    from GATS's own list: one call then sends at most 1 request, 4 attempts with retries,
+    and the list is kept a day. 15 regions when packaged, in upstream order, from ``"R05"``
+    North America, ``"R10"`` Caribbean and ``"R25"`` European Union-27 to ``"R40"`` East
+    Asia, ``"R70"`` Oceania and ``"R99"`` Miscellaneous Designated Areas. Every country's
+    ``region_code`` is one of them. ``meta.retrieved_at`` is when the package fetched its
+    list, or when GATS's own was read; ``meta.vintage`` stays empty.
+
+    Args:
+        origin: The list that answers: ``"packaged"``, the list shipped with this version,
+            with no request and no key, or ``"upstream"``, GATS's own list, read with the key
+            by one request and kept a day, for a region that GATS added since. Any other
+            value is refused before any request.
     """
-    packaged = PackagedList.load(PACKAGE, "regions")
-    regions = packaged.parse(Region, source=SOURCE)
-    return Result(data=regions, meta=packaged.meta(SOURCE))
+    _check_origin(origin)
+    regions, meta = await _listed("regions", Region, api.get_regions, origin=origin, request={})
+    return Result(data=regions, meta=meta)
 
 
-@names_codes(country_parent_code=COUNTRIES)
+@names_codes(region_code=REGIONS, country_parent_code=COUNTRIES)
 async def list_countries_async(
     *,
     region_code: str | None = None,
     search: str | None = None,
     country_parent_code: str | None = None,
+    origin: Origin = "packaged",
 ) -> Result[list[Country]]:
     """List GATS's countries with their codes and regions, the values partner_code takes.
 
     Answered from ``GATSData_GetCountries`` as packaged with this version
-    (``reference/countries.json``), without an upstream call: 322 codes when packaged,
-    current and discontinued, in upstream order, each with its region (``list_regions``),
-    its ISO code and its GENC code where upstream has one. Codes are GATS's own, not ISO:
-    ``"CH"`` China, ``"MX"`` Mexico, ``"JA"`` Japan, ``"IC"`` Iceland; aggregates such as
-    ``"01"`` Caribbean,nes have no GENC code. 26 carry a ``discontinued_on`` month. For
-    the 7 that are no other record's ``country_parent_code``, a Census task answers a later
-    month with the empty list and a note, requesting no data (``"D1"`` Denmark,
-    ``"198712"``); the 19 parents among them pass for every
-    month (``"SZ"`` Switzerland, the parent of ``"SR"`` Switzerland and ``"LS"``
-    Liechtenstein). ``meta.retrieved_at`` is when the package fetched the list
-    (2026-10-28); ``meta.vintage`` stays empty.
+    (``reference/countries.json``), without an upstream call, or with ``origin="upstream"``
+    from GATS's own list: one call then sends at most 2 requests, 8 attempts with retries,
+    and each list is kept a day. 322 codes when packaged, current and discontinued, in
+    upstream order, each with its region, its ISO code and its GENC code where upstream has
+    one. Codes are GATS's own, not ISO: ``"CH"`` China, ``"JA"`` Japan, ``"IC"`` Iceland. 26
+    carry a ``discontinued_on`` month. For the 7 that are no other record's
+    ``country_parent_code``, a Census task answers a later month with the empty list and a
+    note, requesting no data (``"D1"`` Denmark, ``"198712"``); the 19 parents among them pass
+    for every month (``"SZ"`` Switzerland). ``meta.retrieved_at`` is when the package fetched
+    its list, or when GATS's own was read; ``meta.vintage`` stays empty.
 
     Args:
         region_code: Keep the countries whose ``regionCode`` is this GATS region, spelled
             exactly as ``list_regions`` spells it, e.g. ``"R05"`` (North America: CA, GL,
             MX, SB, US), ``"R40"`` (East Asia, 9 codes), ``"R55"`` (Sub-Saharan Africa,
-            67). Every listed region holds a country, so a code the packaged regions list
-            lacks is refused, naming the closest (``"r05"`` names ``"R05"``). Omit
+            67). A region that the list lacks would keep no country, so a code that the
+            packaged regions list lacks is refused, naming the closest (``"r05"`` names
+            ``"R05"``), before any request; with ``origin="upstream"`` it costs one request
+            for GATS's own list of regions, kept a day, and is refused, naming the closest,
+            where that list lacks it too, before the countries are requested. Omit
             (``None``) for every region.
         search: Keep the countries whose code, name, ISO3 code or GENC code contains
             this text, ignoring case, e.g. ``"iceland"`` (IC Iceland), ``"united"`` (AE,
@@ -2628,50 +2761,62 @@ async def list_countries_async(
             NF), ``"Y1"`` (Leeward-Windward Islands, 10 codes), ``"SZ"`` (Switzerland: SZ,
             SR, LS); a code that is no other code's parent keeps itself alone (``"CH"``), and
             a child such as ``"A2"`` none. Every ``countryParentCode`` is a listed code, so a
-            code the packaged countries list lacks is refused, naming the closest (``"as"``
-            names ``"AS"``). Compared by equality; omit (``None``) for every parent.
+            code that the packaged countries list lacks is refused, naming the closest
+            (``"as"`` names ``"AS"``), before any request; with ``origin="upstream"`` it is
+            looked up in GATS's own list of countries, the one that answers, and refused,
+            naming the closest, where that list lacks it too. Compared by equality; omit
+            (``None``) for every parent.
+        origin: The list that answers: ``"packaged"``, the list shipped with this version,
+            with no request and no key, or ``"upstream"``, GATS's own list, read with the key
+            by one request and kept a day, for a country that GATS added since. Any other
+            value is refused before any request.
     """
+    _check_origin(origin)
     _search(search)
-    if region_code is not None:
-        REGIONS.check(
-            "region_code",
-            region_code,
-            otherwise=f"{REGIONS_TASK} lists them.",
-            reason=REGION_REASON,
-        )
-    if country_parent_code is not None:
-        validate_country_code(country_parent_code, "country_parent_code", reason=PARENT_REASON)
-    packaged = PackagedList.load(PACKAGE, "countries")
+    _check_country_filters(region_code, country_parent_code, origin)
+    if origin == "upstream":
+        if region_code is not None:
+            await _look_up_region(region_code)
+        if country_parent_code is not None:
+            await _look_up_country(country_parent_code, "country_parent_code", PARENT_REASON)
+    countries, meta = await _listed(
+        "countries",
+        Country,
+        api.get_countries,
+        origin=origin,
+        request={
+            "region_code": region_code,
+            "search": search,
+            "country_parent_code": country_parent_code,
+        },
+    )
     selected = [
         c
-        for c in packaged.parse(Country, source=SOURCE)
+        for c in countries
         if (region_code is None or c.region_code == region_code)
         and (country_parent_code is None or c.country_parent_code == country_parent_code)
         and matches(search, c.country_code, c.country_name, c.iso3_code, c.genc_code)
     ]
-    request = {
-        "region_code": region_code,
-        "search": search,
-        "country_parent_code": country_parent_code,
-    }
-    return Result(data=selected, meta=packaged.meta(SOURCE, request=request))
+    return Result(data=selected, meta=meta)
 
 
 async def list_hs6_commodities_async(
-    *, search: str | None = None, hs6_code: str | None = None
+    *, search: str | None = None, hs6_code: str | None = None, origin: Origin = "packaged"
 ) -> Result[list[HS6Commodity]]:
     """List GATS's HS6 commodities with their codes, names and units of measure.
 
     Answered from ``GATSData_GetHS6Commodities`` as packaged with this version
-    (``reference/HS6Commodities.json``), without an upstream call: 2,909 codes when
-    packaged, in code order, e.g. ``"020110"`` Bovine Carcass Fr/Ch, ``"100190"`` Wheat,
-    except Durum; each with a name, a description and four unit-of-measure ids
-    (``list_units_of_measure``). Upstream: "Use this to correlate the Import, Export and
+    (``reference/HS6Commodities.json``), without an upstream call, or with
+    ``origin="upstream"`` from GATS's own list: one call then sends at most 1 request, 4
+    attempts with retries, and the list is kept a day. 2,909 codes when packaged, in code
+    order, e.g. ``"020110"`` Bovine Carcass Fr/Ch, ``"100190"`` Wheat, except Durum; each
+    with a name, a description and four unit-of-measure ids (``list_units_of_measure``).
+    Upstream: "Use this to correlate the Import, Export and
     Re-export data records obtained by querying UN Trade Data"; the first six digits of
     every HS10 code in the Census records are a listed code. For HS10 codes use
-    ``list_commodities``. ``meta.retrieved_at`` is when the package fetched the list
-    (2026-10-28); ``meta.vintage`` stays empty. The filters only select codes, in code
-    order.
+    ``list_commodities``. ``meta.retrieved_at`` is when the package fetched its list, or
+    when GATS's own was read; ``meta.vintage`` stays empty. The filters only select codes,
+    in code order.
 
     Args:
         search: Keep the commodities where this text occurs, ignoring case, in the code,
@@ -2682,57 +2827,95 @@ async def list_hs6_commodities_async(
             code such as ``"100190"`` or a prefix such as ``"0201"`` (heading 0201, three
             codes) or ``"02"`` (chapter 02, 81 codes). A prefix no code starts with
             yields an empty list. Omit (``None``) for all.
+        origin: The list that answers: ``"packaged"``, the list shipped with this version,
+            with no request and no key, or ``"upstream"``, GATS's own list, read with the key
+            by one request and kept a day, for a code that GATS added since. Any other
+            value is refused before any request.
     """
+    _check_origin(origin)
     _search(search)
     if hs6_code is not None:
         validate_hs6_prefix(
             hs6_code, hint="search finds the codes by name or description, e.g. 'wheat'."
         )
-    packaged = PackagedList.load(PACKAGE, "HS6Commodities")
+    commodities, meta = await _listed(
+        "HS6Commodities",
+        HS6Commodity,
+        api.get_hs6_commodities,
+        origin=origin,
+        request={"search": search, "hs6_code": hs6_code},
+    )
     selected = [
         c
-        for c in packaged.parse(HS6Commodity, source=SOURCE)
+        for c in commodities
         if (hs6_code is None or c.hs6_code.startswith(hs6_code))
         and matches(search, c.hs6_code, c.commodity_name, c.commodity_description)
     ]
-    request = {"search": search, "hs6_code": hs6_code}
-    return Result(data=selected, meta=packaged.meta(SOURCE, request=request))
+    return Result(data=selected, meta=meta)
 
 
-async def list_units_of_measure_async() -> Result[list[UnitOfMeasure]]:
+async def list_units_of_measure_async(
+    *, origin: Origin = "packaged"
+) -> Result[list[UnitOfMeasure]]:
     """List GATS's units of measure with their ids, the unit ids of every data record.
 
     Answered from ``GATSData_GetUnitsOfMeasure`` as packaged with this version
-    (``reference/unitsOfMeasure.json``), without an upstream call: 108 units when
-    packaged, ids ``0`` to ``107`` in order, e.g. ``47`` Kilograms (``KG``), ``70``
-    Metric Tons (``MT``), ``78`` Numbers (``NO``), ``0`` NONE. The ``census_uom_id1``,
-    ``census_uom_id2``, ``fas_converted_uom_id`` and ``fas_non_converted_uom_id`` of the
-    Census and commodity records are these ids; ``enums.UnitOfMeasureId`` names the same
-    ids (``UnitOfMeasureId.KILOGRAMS``). A code is not unique: ``"CRT"`` (Crates) is 33
-    and 105. ``meta.retrieved_at`` is when the package fetched the list (2026-10-28);
+    (``reference/unitsOfMeasure.json``), without an upstream call, or with
+    ``origin="upstream"`` from GATS's own list: one call then sends at most 1 request, 4
+    attempts with retries, and the list is kept a day. 108 units when packaged, ids ``0`` to
+    ``107`` in order, e.g. ``47`` Kilograms (``KG``), ``70`` Metric Tons (``MT``), ``78``
+    Numbers (``NO``), ``0`` NONE. The ``census_uom_id1``, ``census_uom_id2``,
+    ``fas_converted_uom_id`` and ``fas_non_converted_uom_id`` of the Census and commodity
+    records are these ids; ``enums.UnitOfMeasureId`` names the packaged ones
+    (``UnitOfMeasureId.KILOGRAMS``). A code is not unique: ``"CRT"`` (Crates) is 33 and 105.
+    ``meta.retrieved_at`` is when the package fetched its list, or when GATS's own was read;
     ``meta.vintage`` stays empty.
+
+    Args:
+        origin: The list that answers: ``"packaged"``, the list shipped with this version,
+            with no request and no key, or ``"upstream"``, GATS's own list, read with the key
+            by one request and kept a day, for a unit that GATS added since. Any other
+            value is refused before any request.
     """
-    packaged = PackagedList.load(PACKAGE, "unitsOfMeasure")
-    units = packaged.parse(UnitOfMeasure, source=SOURCE)
-    return Result(data=units, meta=packaged.meta(SOURCE))
+    _check_origin(origin)
+    units, meta = await _listed(
+        "unitsOfMeasure", UnitOfMeasure, api.get_units_of_measure, origin=origin, request={}
+    )
+    return Result(data=units, meta=meta)
 
 
-async def list_customs_districts_async() -> Result[list[CustomsDistrict]]:
+async def list_customs_districts_async(
+    *, origin: Origin = "packaged"
+) -> Result[list[CustomsDistrict]]:
     """List the US customs districts with their ids, the customs_district_id values.
 
     Answered from ``GATSData_GetCustomsDistricts`` as packaged with this version
-    (``reference/customsDistricts.json``), without an upstream call: 53 districts when
-    packaged, ids ``0`` to ``99`` in order with gaps, e.g. ``10`` NEW YORK, N.Y., ``30``
-    SEATTLE, WASH., ``52`` MIAMI, FLA., each with its region, one of five (``"EC"`` EAST
-    COAST DISTRICTS, ``"GL"``, ``"GP"``, ``"WC"``, ``"OP"``). Upstream: "US Customs
-    Districts, the point of Entry and Exit for the Commodity Imports and Exports". Id
-    ``0`` is Z UNKNOW CDIST CODES; ``60``, ``70``, ``80`` and ``99`` are vessels,
-    shipments under $251, mail and military shipments. ``meta.retrieved_at`` is when the
-    package fetched the list (2026-10-28); ``meta.vintage`` stays empty.
+    (``reference/customsDistricts.json``), without an upstream call, or with
+    ``origin="upstream"`` from GATS's own list: one call then sends at most 1 request, 4
+    attempts with retries, and the list is kept a day. 53 districts when packaged, ids ``0``
+    to ``99`` in order with gaps, e.g. ``10`` NEW YORK, N.Y., ``30`` SEATTLE, WASH., ``52``
+    MIAMI, FLA., each with its region, one of five (``"EC"`` EAST COAST DISTRICTS, ``"GL"``,
+    ``"GP"``, ``"WC"``, ``"OP"``). Upstream: "US Customs Districts, the point of Entry and
+    Exit for the Commodity Imports and Exports". Id ``0`` is Z UNKNOW CDIST CODES; ``60``,
+    ``70``, ``80`` and ``99`` are vessels, shipments under $251, mail and military shipments.
+    ``meta.retrieved_at`` is when the package fetched its list, or when GATS's own was read;
+    ``meta.vintage`` stays empty.
+
+    Args:
+        origin: The list that answers: ``"packaged"``, the list shipped with this version,
+            with no request and no key, or ``"upstream"``, GATS's own list, read with the key
+            by one request and kept a day, for a district that GATS added since. Any other
+            value is refused before any request.
     """
-    packaged = PackagedList.load(PACKAGE, "customsDistricts")
-    districts = packaged.parse(CustomsDistrict, source=SOURCE)
-    return Result(data=districts, meta=packaged.meta(SOURCE))
+    _check_origin(origin)
+    districts, meta = await _listed(
+        "customsDistricts",
+        CustomsDistrict,
+        api.get_customs_districts,
+        origin=origin,
+        request={},
+    )
+    return Result(data=districts, meta=meta)
 
 
 _TYPES_NAMED = 20

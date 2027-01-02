@@ -10,54 +10,38 @@ the largest answer in the family so far, committed whole as
 ``tests/fixtures/get_commodities/all.json`` (8,383,278 bytes). Error shapes are
 mapped once in ``xippios.usda.gats._client.classify``.
 
-The client caches this path for a day (``_client.COMMODITIES_TTL``), so the wrapper reads
-it with ``client.get_answer``, whose ``retrieved_at`` ``tasks.list_commodities``
-reports as ``meta.retrieved_at``: on a cache hit the time the entry was stored, else the
-time the answer arrived (conventions §4, sdk-core ADR-0037).
-
 Parsing the 24,936 records into models takes longer than the search after it, so the
-wrapper keeps the records it parsed beside the cache entry they came from, one slot: an
-answer from the entry the slot holds returns the same records, an answer from another
-entry, or from none, is parsed and replaces the slot. The slot holds the entry itself
-and compares it by identity: a new entry is a new object, whether the day's entry
-expired, the cache was cleared (core's test plugin clears it around every offline test)
-or the answer was too large to store, so a slot never answers for another entry and
-nothing clears it by hand. The slot keeps the parsed records (about 32 MB for the 24,936
-models, measured with ``tracemalloc``) and the entry's 7.6 MB body alive until the next
-call replaces them, also after the cache's entry has expired or been cleared.
+wrapper keeps the answer it parsed in core's ``ParsedKeep``, ``COMMODITIES``, for a day
+(sdk-core ADR-0075). While the list is kept, a call sends no request, parses nothing and
+returns the kept list itself, whose ``retrieved_at`` ``tasks.list_commodities`` reports as
+``meta.retrieved_at``: the time the list was read from upstream (conventions §4). The
+kept records take about 32 MB (the 24,936 models, measured with ``tracemalloc``), and the
+first call once the day has passed drops them and reads the list again.
+
+The client caches the path for the same day (``_client.COMMODITIES_TTL``), the ground on
+which the tool of ``tasks.list_commodities`` pages (sdk-core ADR-0061, decision 9), and
+stores only an answer that parsed. The kept list does not depend on that entry: a list too
+large for the cache, or one that the cache evicted, is kept all the same.
 """
 
-from typing import NamedTuple
+from xippios.core import Answer, ParsedKeep
 
-import httpx
-from xippios.core import Answer, parse
-from xippios.core.client import CachedResponse, cache_key
-
-from xippios.usda.gats._client import BASE_URL, COMMODITIES_PATH, SOURCE, cache, client
+from xippios.usda.gats._client import COMMODITIES_PATH, COMMODITIES_TTL, client
 from xippios.usda.gats.models import Commodity
 
-__all__ = ["get_commodities"]
+__all__ = ["COMMODITIES", "get_commodities"]
 
-_KEY = cache_key("GET", httpx.URL(f"{BASE_URL}{COMMODITIES_PATH}"))
-"""The client's cache key of the commodities answer in ``_client.cache``."""
-
-
-class _Parsed(NamedTuple):
-    """The records parsed from one cached answer, and the cache entry they came from."""
-
-    entry: CachedResponse
-    records: list[Commodity]
-
-
-_parsed: _Parsed | None = None
-"""The one slot: the last records parsed from a cached answer, or ``None``."""
+COMMODITIES = ParsedKeep[list[Commodity]](lifetime=COMMODITIES_TTL, maxsize=1)
+"""The HS10 list as it was last read, under ``COMMODITIES_PATH``: the one list there is, for
+the day that the cache gives the path, since a shorter lifetime would leave the cache's entry
+to be parsed on every call (sdk-core ADR-0075, decision 3)."""
 
 
 async def get_commodities() -> Answer[list[Commodity]]:
-    """Call ``GATSData_GetCommodities``.
+    """Call ``GATSData_GetCommodities``, or answer from the list an earlier call read.
 
-    The records are parsed once per cache entry: within the day the client keeps the
-    answer, every call after the first returns the same list (see the module docstring).
+    The list is read and parsed once a day: every call while ``COMMODITIES`` keeps it
+    returns the same answer (see the module docstring).
 
     Returns:
         Core's ``Answer``: as ``payload`` every commodity record, current and historical,
@@ -67,28 +51,20 @@ async def get_commodities() -> Answer[list[Commodity]]:
             commodity_description="SWINE, LIVE, NESOI, WEIGHING LESS THAN 50 KG EACH  (NO)",
             is_ag_commodity=False, census_uom_id1=78, census_uom_id2=78,
             fas_converted_uom_id=78, fas_non_converted_uom_id=78)``,
-        and as ``retrieved_at`` when it was retrieved, timezone-aware UTC: on a cache hit
-        the time the entry was stored, else the time the answer arrived. The list is shared
-        by the calls answered from the same entry: a caller that changes it copies it
-        first.
+        and as ``retrieved_at`` when the list was read from upstream, timezone-aware UTC,
+        on the first call and on each that the kept list answers. The list is shared by
+        those calls: a caller that changes it copies it first.
 
     Raises:
         AuthError: api.data.gov refused the key in ``DATA_GOV_API_KEY``.
         RateLimitError: api.data.gov's hourly quota for the key is spent.
+        ValidationError: The answer is no JSON, or no list of these records; neither the
+            cache nor the wrapper keeps such an answer, so the next call asks again.
     """
-    global _parsed
-    answer = await client.get_answer(COMMODITIES_PATH)
-    # The entry the answer came from, or the one the client has just stored it as: no
-    # await lies between the client's lookup or store and this one.
-    entry = cache.get(_KEY)
-    held = _parsed
-    if held is not None and entry is not None and held.entry is entry:
-        return Answer(held.records, answer.retrieved_at)
-    records = parse(
-        list[Commodity],
-        answer.payload,
-        source=SOURCE,
-        endpoint="GATSData_GetCommodities",
-    )
-    _parsed = None if entry is None else _Parsed(entry, records)
-    return Answer(records, answer.retrieved_at)
+    kept = COMMODITIES.get(COMMODITIES_PATH)
+    if kept is None:
+        kept = await client.get_answer(
+            COMMODITIES_PATH, parse=list[Commodity], endpoint="GATSData_GetCommodities"
+        )
+        COMMODITIES.set(COMMODITIES_PATH, kept)
+    return kept

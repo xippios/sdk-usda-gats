@@ -206,6 +206,7 @@ from xippios.core import (
     ResultMeta,
     UnknownCode,
     XippiosError,
+    closest,
     fetch_periods,
     matches,
     names_codes,
@@ -214,7 +215,8 @@ from xippios.core import (
 )
 
 from xippios.usda.gats import api
-from xippios.usda.gats._client import SOURCE
+from xippios.usda.gats._client import COMMODITIES_PATH, SOURCE
+from xippios.usda.gats.api.get_commodities import COMMODITIES
 from xippios.usda.gats.errors import (
     PARENT_REASON,
     REGION_REASON,
@@ -2530,25 +2532,28 @@ _TYPES_NAMED = 20
 """The most product types a refusal names before it says how many more (conventions §5)."""
 
 
-def _carried(product_type: str, commodities: list[Commodity]) -> None:
-    """Refuse ``product_type`` when no record of the HS10 list read carries it (conventions §5).
+def _carried(product_type: str, listed: Answer[list[Commodity]], *, sent: str) -> None:
+    """Refuse ``product_type`` when no record of the HS10 list carries it (conventions §5).
 
     Upstream documents none of the list's product types, so the list itself says which ones
     a record carries; ``list_commodities`` compares them exactly, as upstream writes them, so
     a type none carries would keep no record, ``"x"`` among them
-    (https://github.com/xippios/sdk-usda-gats/issues/31). The refusal comes after the list was
-    read, which it says, and names the types it carries in the order the list first holds
-    them, at most ``_TYPES_NAMED`` and then how many more, since upstream fixes no number of
-    them (https://github.com/xippios/sdk-usda-gats/issues/69).
+    (https://github.com/xippios/sdk-usda-gats/issues/31). The refusal is core's for a code that
+    upstream's own list lacks: it names the list with the day it was read and the closest types
+    (sdk-core ADR-0074, decision 2). Its reason names every type the records carry, in the order
+    the list first holds them, at most ``_TYPES_NAMED`` and then how many more, since upstream
+    fixes no number of them (https://github.com/xippios/sdk-usda-gats/issues/69).
 
     Args:
         product_type: The filter as given, e.g. ``"x"``.
-        commodities: The records of the list that the call read.
+        listed: The list as ``api.get_commodities`` answers it, its records and when they were
+            read.
+        sent: What the call sent before the refusal, in a whole sentence.
 
     Raises:
-        InvalidRequestError: No record carries ``product_type``.
+        UnknownCode: No record carries ``product_type``.
     """
-    carried = list(dict.fromkeys(c.product_type for c in commodities))
+    carried = list(dict.fromkeys(c.product_type for c in listed.payload))
     if not carried or product_type in carried:  # an empty list keeps none of any type
         return
     named = [repr(code) for code in carried[:_TYPES_NAMED]]
@@ -2558,11 +2563,18 @@ def _carried(product_type: str, commodities: list[Commodity]) -> None:
         types = ", ".join(named[:-1]) + f" and {named[-1]}"
     else:
         types = named[0]
-    raise InvalidRequestError(
-        f"product_type {product_type!r} is carried by no record of GATS's HS10 list, so it "
-        "would keep none. The list (GATSData_GetCommodities) was read, and nothing else was "
-        f"sent. Its {len(commodities):,} records carry the product types {types}, in the order "
-        "the list first holds them, compared exactly as upstream writes them.",
+    raise UnknownCode.from_live_list(
+        "product_type",
+        product_type,
+        list_name="commodities",
+        read=listed.retrieved_at,
+        sent=sent,
+        closest=closest(product_type, {code: code for code in carried}),
+        reason=(
+            f"The list's {len(listed.payload):,} records carry the product types {types}, in the "
+            "order it first holds them, compared exactly as upstream writes them, so any other "
+            "would keep no record, and the package refuses it."
+        ),
         source=SOURCE,
     )
 
@@ -2580,9 +2592,9 @@ async def list_commodities_async(
     agricultural flag and four unit-of-measure ids (``list_units_of_measure``). Upstream
     documents none of the product types; the ``"T"`` and ``"B"`` records carry seven-digit codes
     padded with three spaces (``"0011010   "``) and no description, kept as sent; a code repeats
-    across product types and start months. Not packaged, for its size: one request, kept by the
-    client for a day and parsed into records once for it, so a search after the first sends
-    nothing; ``meta.retrieved_at`` is when the list was fetched. ``meta.vintage`` and
+    across product types and start months. Not packaged, for its size: one request, whose
+    records are kept for a day, so a search after the first sends nothing;
+    ``meta.retrieved_at`` is when the list was fetched. ``meta.vintage`` and
     ``meta.published_at`` stay empty: upstream gives the list no version or date. The filters
     apply after the one request; for HS6 codes use ``list_hs6_commodities``.
 
@@ -2596,10 +2608,10 @@ async def list_commodities_async(
             a prefix of up to seven digits. Omit (``None``) for all.
         product_type: Keep the records whose ``productType`` is this, exactly as upstream
             writes it: ``"X"`` (exports), ``"M"`` (imports), ``"T"`` or ``"B"``. A type no
-            record carries is refused once the list is read, naming those it carries. Omit
-            (``None``) for all. ``"X"`` holds 5,919 records (export codes, as in the
-            Census exports and re-exports records), ``"M"`` 14,469 (import codes), ``"T"``
-            2,704 and ``"B"`` 1,844.
+            record carries is refused once the list is read, naming the closest and those it
+            carries. Omit (``None``) for all. ``"X"`` holds 5,919 records (export codes, as in
+            the Census exports and re-exports records), ``"M"`` 14,469 (import codes),
+            ``"T"`` 2,704 and ``"B"`` 1,844.
     """
     _search(search)
     if hs10_code is not None:
@@ -2610,13 +2622,18 @@ async def list_commodities_async(
             f"'X' (exports) or 'M' (imports), got {product_type!r}. Nothing was sent.",
             source=SOURCE,
         )
+    kept = COMMODITIES.get(COMMODITIES_PATH)  # what the wrapper returns while it is kept
     listed = await api.get_commodities()
-    commodities, retrieved_at = listed.payload, listed.retrieved_at
     if product_type is not None:
-        _carried(product_type, commodities)
+        sent = (
+            "Nothing was sent."
+            if listed is kept
+            else "The list was read and nothing else was sent."
+        )
+        _carried(product_type, listed, sent=sent)
     selected = [
         c
-        for c in commodities
+        for c in listed.payload
         if (hs10_code is None or c.hs10_code.startswith(hs10_code))
         and (product_type is None or c.product_type == product_type)
         and matches(search, c.commodity_name, c.commodity_description)
@@ -2624,7 +2641,7 @@ async def list_commodities_async(
     meta = ResultMeta(
         source=SOURCE,
         endpoint="GATSData_GetCommodities",
-        retrieved_at=retrieved_at,
+        retrieved_at=listed.retrieved_at,
         request={"search": search, "hs10_code": hs10_code, "product_type": product_type},
     )
     return Result(data=selected, meta=meta)

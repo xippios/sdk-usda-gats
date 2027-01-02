@@ -295,15 +295,15 @@ name and the description, `hs6_code` a prefix of the code, as `list_commodities`
 names) and `list_customs_districts()` (53, e.g. 10 NEW YORK, N.Y.).
 
 The HS10 list is not packaged: 24,936 records and about 7.6 MB. `list_commodities(*,
-search=None, hs10_code=None, product_type=None)` fetches it live, in one request the client keeps for
-a day and parses into records once for that day, and filters it: `search` on the name
-and the description, `hs10_code` a prefix of the code, `product_type` exact.
+search=None, hs10_code=None, product_type=None)` fetches it live, in one request, keeps
+the parsed records for a day and filters them: `search` on the name and the description,
+`hs10_code` a prefix of the code, `product_type` exact.
 Upstream's product types are `"X"` (exports), `"M"` (imports), `"T"` and `"B"`; upstream
 documents none of them, and the `T` and `B` records carry seven-digit codes padded with
 three spaces, kept as sent (`docs/upstream/OBSERVED.md`, "The HS10 commodities list"). A
-product type that no record carries is refused once the list is read, naming those it
-carries. On a
-cache hit `meta.retrieved_at` is when the list was fetched.
+product type that no record carries is refused with `UnknownCode` once the list is read,
+naming the day it was read, the closest types and those it carries. `meta.retrieved_at` is
+when the list was fetched, on a call that the kept records answer too.
 
 ## MCP
 
@@ -329,14 +329,14 @@ first and names `hs10_code` and fewer months, and `customs_district_id` too wher
 runs by district; `usda_gats_list_hs6_commodities` names
 `search` and `hs6_code`, `usda_gats_list_commodities` its three filters. Those two, the two
 release-date tools and the three Census month tools without a district take `offset`, the
-rows already shown, and answer the next rows from the packaged list or the client's cache
-without a request, the note of a cut answer naming the `offset` to continue with: all 777
-rows of exports to China in August 2026 arrive in four calls, the three after the first
-sending no request. The three customs-district month tools take no `offset`, since no list
-keeps their answer, one row per code and district, within the cache's 16 MiB, so their two
-filters narrow a cut answer. The three customs-district series tools take none either, as no
-series tool does, since the months of a series together can pass those 16 MiB: the same two
-filters narrow a cut series, and so do fewer months. The UN
+rows already shown, and answer the next rows from the packaged list, the kept HS10 records or
+the client's cache without a request, the note of a cut answer naming the `offset` to
+continue with: all 777 rows of exports to China in August 2026 arrive in four calls, the
+three after the first sending no request. The three customs-district month tools take no
+`offset`, since no list keeps their answer, one row per code and district, within the cache's
+16 MiB, so their two filters narrow a cut answer. The three customs-district series tools take
+none either, as no series tool does, since the months of a series together can pass those
+16 MiB: the same two filters narrow a cut series, and so do fewer months. The UN
 Trade data tools name `partner_country_code` and `hs6_code` (one reporter-year is one row
 per partner and HS6 code, 3,980 rows for Iceland's 2019 exports), and
 `usda_gats_get_un_release_dates` names `reporter_code` and `statistical_year` (3,796
@@ -393,7 +393,7 @@ server, per process.
 | `GATSData_GetUNTradeReExports` (`UNTradeReExports/reporterCode/{reporterCode}/year/{year}`) | `get_un_reexports(reporter_code, year, *, partner_country_code=None, hs6_code=None)` | `usda_gats_get_un_reexports` | frozen, last release 2021-01-18 |
 | `GATSData_GetUNTradeExportDataReleaseInfo` (`UNTrade/data/exports/dataReleaseDates`) | `get_un_release_dates("X", *, reporter_code=None, statistical_year=None)`; read by the UN exports and re-exports tasks too | `usda_gats_get_un_release_dates` | frozen, last release 2021-01-18 |
 | `GATSData_GetUNTradeImportDataReleaseInfo` (`UNTrade/data/imports/dataReleaseDates`) | `get_un_release_dates("M", *, reporter_code=None, statistical_year=None)`; read by the UN imports task too | `usda_gats_get_un_release_dates` | frozen, last release 2021-01-18 |
-| `GATSData_GetCommodities` (`commodities`) | `list_commodities(*, search=None, hs10_code=None, product_type=None)`, live, cached for a day | `usda_gats_list_commodities` | alpha |
+| `GATSData_GetCommodities` (`commodities`) | `list_commodities(*, search=None, hs10_code=None, product_type=None)`, live, kept for a day | `usda_gats_list_commodities` | alpha |
 | `GATSData_GetRegions` (`regions`) | `list_regions()`, packaged as `reference/regions.json` | `usda_gats_list_regions` | alpha |
 | `GATSData_GetCountries` (`countries`) | `list_countries(*, region_code=None, search=None, country_parent_code=None)`, packaged as `reference/countries.json`, which checks the Census `partner_code` and the UN Trade `reporter_code` and `partner_country_code` filter | `usda_gats_list_countries` | alpha |
 | `GATSData_GetHS6Commodities` (`HS6Commodities`) | `list_hs6_commodities(*, search=None, hs6_code=None)`, packaged as `reference/HS6Commodities.json`, which checks a six-digit UN Trade `hs6_code` | `usda_gats_list_hs6_commodities` | alpha |

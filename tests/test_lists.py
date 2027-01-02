@@ -6,14 +6,19 @@ endpoint wrapper parses from that recording proves the package answers what upst
 answered.
 Every test here runs with ``respx`` active: a request no route matches fails loudly, and
 each packaged-list test checks that the tasks sent none. ``list_commodities`` replays the
-HS10 recording through the client, whose cache keeps it for a day; core's plugin
-empties every ``MemoryCache`` around each offline test (sdk-core ADR-0035).
+HS10 recording through the client, and the wrapper keeps the records it parsed for a day;
+core's plugin empties every ``MemoryCache`` and every ``ParsedKeep`` around each offline
+test (sdk-core ADR-0035, sdk-core ADR-0075). Three tests of the kept list serve a body that
+GATS was not recorded sending, the recorded list cut to its first record, alone or followed
+by white space past the cache's bound, and a 200 that is no list, and each says so where it
+builds it (conventions §10).
 """
 
 import json
-import sys
+import time
 from collections import Counter
-from datetime import UTC, datetime
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from importlib import resources
 from pathlib import Path
 from typing import Any
@@ -21,7 +26,13 @@ from typing import Any
 import httpx
 import pytest
 import respx
-from xippios.core import InvalidRequestError, PackagedList, UnknownCode
+from xippios.core import (
+    Answer,
+    InvalidRequestError,
+    PackagedList,
+    UnknownCode,
+    ValidationError,
+)
 from xippios.core.client import cache_key
 from xippios.core.testing import (
     ReplayFixture,
@@ -32,7 +43,7 @@ from xippios.core.testing import (
 )
 
 from xippios.usda.gats import api, tasks
-from xippios.usda.gats._client import BASE_URL, cache
+from xippios.usda.gats._client import BASE_URL, CACHE_MAX_BYTES, COMMODITIES_TTL, cache
 from xippios.usda.gats.enums import UnitOfMeasureId
 from xippios.usda.gats.mcp import server
 from xippios.usda.gats.models import Commodity, CustomsDistrict, Region, UnitOfMeasure
@@ -84,8 +95,6 @@ CAP = 200
 """The family's default MCP result cap in rows (conventions §8)."""
 COMMODITIES_URL = f"{BASE_URL}/api/gats/commodities"
 COMMODITIES_FIXTURE = Path(__file__).parent / "fixtures" / "get_commodities" / "all.json"
-WRAPPER = sys.modules["xippios.usda.gats.api.get_commodities"]
-"""The wrapper's module: ``api.get_commodities`` is the function, which shadows it."""
 HS6_NOTE = (
     "filter by search, on the code, the name and the description, e.g. 'wheat', or by "
     "hs6_code (a code or a prefix such as '0201') to see the rest"
@@ -553,11 +562,12 @@ def test_customs_districts(respx_mock: respx.MockRouter) -> None:
     assert not respx_mock.calls
 
 
-def test_list_commodities_fetches_live_once_and_answers_from_the_cache(
+def test_list_commodities_fetches_live_once_and_answers_from_the_kept_list(
     replay_fixture: ReplayFixture,
 ) -> None:
-    """One request for the HS10 list, which the client keeps for a day: the second call,
-    with a filter, sends nothing, and its ``retrieved_at`` is when the list was stored."""
+    """One request for the HS10 list, which is kept for a day: the second call, with a
+    filter, sends nothing, and its ``retrieved_at`` is when the list was read, the time the
+    cache stored the same answer at."""
     route = replay_fixture("get_commodities", "all")
     every = tasks.list_commodities()
     assert route.call_count == 1, "the first call went to the wire"
@@ -572,7 +582,7 @@ def test_list_commodities_fetches_live_once_and_answers_from_the_cache(
     assert every.meta.request == {}
     assert (every.meta.vintage, every.meta.published_at, every.meta.total) == (None, None, None)
     swine = tasks.list_commodities(search="swine")
-    assert route.call_count == 1, "the second call is answered from the cache"
+    assert route.call_count == 1, "the second call is answered from the kept list"
     assert sent_urls(route) == [COMMODITIES_URL]
     entry = cache.get(cache_key("GET", httpx.URL(COMMODITIES_URL)))
     assert entry is not None
@@ -621,28 +631,87 @@ def test_list_commodities_filters(replay_fixture: ReplayFixture) -> None:
     assert route.call_count == 1
 
 
-@pytest.mark.parametrize("product_type", ["x", "R", "", "XM"])
-def test_a_product_type_no_record_carries_is_refused_once_the_list_is_read(
-    replay_fixture: ReplayFixture, product_type: str
+def _entry_time() -> datetime:
+    """When the cache stored the HS10 list, the time its first read reported."""
+    entry = cache.get(cache_key("GET", httpx.URL(COMMODITIES_URL)))
+    assert entry is not None
+    return datetime.fromtimestamp(entry.stored_at, UTC)
+
+
+def _read_ago(
+    monkeypatch: pytest.MonkeyPatch, seconds: float, call: Callable[[], object]
+) -> datetime:
+    """Run ``call`` as if it ran ``seconds`` ago, and return that time.
+
+    Core's client stamps an answer with ``time.time()``, which is ``seconds`` slow here, while
+    the cache and the keep hold the clock itself since they were built.
+    """
+    clock = time.time
+    with monkeypatch.context() as patched:
+        patched.setattr(time, "time", lambda: clock() - seconds)
+        then = datetime.fromtimestamp(time.time(), UTC)
+        call()
+    return then
+
+
+@pytest.mark.parametrize(
+    ("product_type", "closest"),
+    [
+        ("x", "Did you mean X? "),
+        ("XM", "Did you mean X, M? "),
+        ("R", ""),
+        ("", ""),
+    ],
+    ids=["another_case", "two_types", "none_close", "empty"],
+)
+def test_a_product_type_no_record_carries_is_refused_as_a_code_the_live_list_lacks(
+    replay_fixture: ReplayFixture, product_type: str, closest: str
 ) -> None:
     """The recorded HS10 list carries four product types, ``B``, ``X``, ``M`` and ``T``,
     which upstream documents nowhere, so the list itself says which a record carries: a
     product type none carries, compared as upstream writes it, is refused once the list was
-    read, naming those it carries and saying what was sent, where it answered an empty list
-    (https://github.com/xippios/sdk-usda-gats/issues/31; conventions §5)."""
+    read, where it would keep no record (https://github.com/xippios/sdk-usda-gats/issues/31).
+    The refusal is core's for a code that upstream's own list lacks: it names the list as
+    upstream serves it, the day it was read, what was sent and the closest types, no packaged
+    list and none out of date (conventions §5; sdk-core ADR-0074, decision 2), and then every
+    type the records carry."""
     route = replay_fixture("get_commodities", "all")
     with pytest.raises(InvalidRequestError) as info:
         tasks.list_commodities(product_type=product_type)
-    assert not isinstance(info.value, UnknownCode), "no packaged list holds the types"
     assert info.value.message == (
-        f"product_type {product_type!r} is carried by no record of GATS's HS10 list, so it "
-        "would keep none. The list (GATSData_GetCommodities) was read, and nothing else was "
-        "sent. Its 24,936 records carry the product types 'B', 'X', 'M' and 'T', in the order "
-        "the list first holds them, compared exactly as upstream writes them."
+        f"{product_type!r} is not a product_type in the commodities list as upstream serves it "
+        f"(read {_entry_time():%Y-%m-%d}). The list was read and nothing else was sent. {closest}"
+        "The list's 24,936 records carry the product types 'B', 'X', 'M' and 'T', in the order "
+        "it first holds them, compared exactly as upstream writes them, so any other would keep "
+        "no record, and the package refuses it."
     )
+    assert isinstance(info.value, UnknownCode)
+    assert (info.value.param, info.value.value) == ("product_type", product_type)
+    assert info.value.fetched == _entry_time(), "when the list was read"
+    assert info.value.source == "usda-gats"
     assert route.call_count == 1
-    tasks.list_commodities(product_type="T")
-    assert route.call_count == 1, "the next call from the cache"
+    assert len(tasks.list_commodities(product_type="T").data) == 2704
+    assert route.call_count == 1, "the next call from the kept list"
+
+
+def test_a_product_type_refused_from_the_kept_list_names_the_day_it_was_read(
+    replay_fixture: ReplayFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A list kept from an earlier call answers for a product type without a request, so the
+    refusal says that nothing was sent, and the day it names is the day of that earlier read,
+    here ten minutes short of a day ago, not the day of the refused call (conventions §5;
+    sdk-core ADR-0074, decision 2)."""
+    route = replay_fixture("get_commodities", "all")
+    read = _read_ago(monkeypatch, COMMODITIES_TTL - 600, tasks.list_commodities)
+    with pytest.raises(UnknownCode) as info:
+        tasks.list_commodities(product_type="x")
+    assert info.value.message.startswith(
+        "'x' is not a product_type in the commodities list as upstream serves it (read "
+        f"{info.value.fetched:%Y-%m-%d}). Nothing was sent. Did you mean X? The list's 24,936 "
+    )
+    assert info.value.fetched == _entry_time(), "the read that brought the list"
+    assert_time_between(_entry_time(), read, read + timedelta(minutes=5))
+    assert route.call_count == 1
 
 
 @pytest.mark.parametrize(
@@ -679,13 +748,14 @@ def test_a_product_type_refusal_names_at_most_20_types_and_how_many_more(
         )
         for product_type in [f"T{n:02d}" for n in range(count)]
     ]
-    with pytest.raises(InvalidRequestError) as info:
-        tasks._carried("x", commodities)
+    listed = Answer(commodities, datetime(2026, 12, 28, 23, 59, tzinfo=UTC))
+    with pytest.raises(UnknownCode) as info:
+        tasks._carried("x", listed, sent="Nothing was sent.")
     assert info.value.message == (
-        "product_type 'x' is carried by no record of GATS's HS10 list, so it would keep none. "
-        "The list (GATSData_GetCommodities) was read, and nothing else was sent. "
-        f"Its {count} records carry the product types {named}, in the order the list first "
-        "holds them, compared exactly as upstream writes them."
+        "'x' is not a product_type in the commodities list as upstream serves it (read "
+        f"2026-12-28). Nothing was sent. The list's {count} records carry the product types "
+        f"{named}, in the order it first holds them, compared exactly as upstream writes them, "
+        "so any other would keep no record, and the package refuses it."
     )
 
 
@@ -707,41 +777,25 @@ async def test_a_product_type_no_record_carries_is_an_error_over_mcp(
 ) -> None:
     route = replay_fixture("get_commodities", "all")
     with pytest.raises(
-        AssertionError, match="error: InvalidRequestError: product_type 'x' is carried by no"
+        AssertionError, match="error: UnknownCode: 'x' is not a product_type in the commodities"
     ):
         await mcp_call(server, "usda_gats_list_commodities", {"product_type": "x"})
     assert route.call_count == 1
 
 
-def _count_parses(monkeypatch: pytest.MonkeyPatch) -> list[int]:
-    """Count the wrapper's calls of core's ``parse``, each record list it builds."""
-    sizes: list[int] = []
-    real = WRAPPER.parse
-
-    def counted(*args: Any, **kwargs: Any) -> Any:
-        records = real(*args, **kwargs)
-        sizes.append(len(records))
-        return records
-
-    monkeypatch.setattr(WRAPPER, "parse", counted)
-    return sizes
+def _same(first: list[Commodity], second: list[Commodity]) -> bool:
+    """Whether two lists hold the same records, the very objects that one parse built."""
+    return len(first) == len(second) and all(a is b for a, b in zip(first, second, strict=True))
 
 
-def _entry_time() -> datetime:
-    entry = cache.get(cache_key("GET", httpx.URL(COMMODITIES_URL)))
-    assert entry is not None
-    return datetime.fromtimestamp(entry.stored_at, UTC)
-
-
-def test_list_commodities_parses_the_list_once_per_cache_entry(
-    replay_fixture: ReplayFixture, monkeypatch: pytest.MonkeyPatch
+def test_list_commodities_parses_the_list_once_while_it_is_kept(
+    replay_fixture: ReplayFixture,
 ) -> None:
-    """The recorded HS10 list, one request: three searches within the day's entry parse
-    it once and share the records it parsed, the same objects; ``meta.retrieved_at`` is
-    still the entry's stored time on every hit. A new entry, here after the cache was
-    cleared as an expired entry would be dropped, is fetched and parsed again: equal
-    records, new objects, the new entry's time."""
-    parses = _count_parses(monkeypatch)
+    """The recorded HS10 list, one request: every search while the list is kept selects from
+    the records that the first call parsed, the same objects, and ``meta.retrieved_at`` is
+    when that call read them. The kept list does not hang on the cache's entry: once the
+    entry is gone, here cleared as the cache evicts one beyond its bytes, the list still
+    answers, where it was fetched and parsed again (sdk-core ADR-0075)."""
     route = replay_fixture("get_commodities", "all")
     before = datetime.now(UTC)
     every = tasks.list_commodities()
@@ -749,35 +803,32 @@ def test_list_commodities_parses_the_list_once_per_cache_entry(
     wheat = tasks.list_commodities(search="wheat")
     fillets = tasks.list_commodities(hs10_code="0304")
     again = tasks.list_commodities()
-    assert parses == [24936], "parsed once for the entry"
-    assert route.call_count == 1
-    stored = _entry_time()
-    for result in (wheat, fillets, again):
-        assert result.meta.retrieved_at == stored, "the entry's time on a hit"
-    assert all(a is b for a, b in zip(again.data, every.data, strict=True)), "the same records"
-    by_id = {id(c) for c in every.data}
-    assert {id(c) for c in wheat.data} <= by_id
+    assert _same(again.data, every.data), "parsed once"
+    assert {id(c) for c in wheat.data} <= {id(c) for c in every.data}
     assert (len(wheat.data), len(fillets.data)) == (168, 548)
+    assert every.meta.retrieved_at == _entry_time(), "the cache holds the same answer"
     cache.clear()
-    renewed = tasks.list_commodities()
-    assert route.call_count == 2, "a new entry from the wire"
-    assert parses == [24936, 24936], "and parsed again"
-    assert renewed.data == every.data
-    assert not any(a is b for a, b in zip(renewed.data, every.data, strict=True))
-    assert renewed.meta.retrieved_at >= stored
-    tasks.list_commodities(search="swine")
-    assert parses == [24936, 24936], "the new entry's records serve the next search"
-    assert sent_urls(route) == [COMMODITIES_URL, COMMODITIES_URL]
+    kept = tasks.list_commodities()
+    assert route.call_count == 1, "the kept list answers without the cache's entry"
+    assert _same(kept.data, every.data)
+    for result in (wheat, fillets, again, kept):
+        assert result.meta.retrieved_at == every.meta.retrieved_at, "when the list was read"
+    assert sent_urls(route) == [COMMODITIES_URL]
 
 
-def test_a_slot_never_answers_for_another_answer(
-    respx_mock: respx.MockRouter, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("ago", "requests"),
+    [(COMMODITIES_TTL - 600, 1), (COMMODITIES_TTL + 600, 2)],
+    ids=["within_the_day", "after_the_day"],
+)
+def test_the_kept_list_answers_for_a_day_and_is_then_read_again(
+    respx_mock: respx.MockRouter, monkeypatch: pytest.MonkeyPatch, ago: float, requests: int
 ) -> None:
     """NOT RECORDED as such: the first answer is the recorded list served in memory, the
     second the recorded list's first record alone, changed in memory as a stand-in for a
-    list upstream changed (conventions §10, kinds 3 and 4). Once the first answer's entry
-    is gone, the slot it filled does not answer for the new one, which is parsed and returned."""
-    parses = _count_parses(monkeypatch)
+    list upstream changed (conventions §10, kinds 3 and 4). A list read ten minutes short of
+    a day ago answers without a request, and one read ten minutes longer ago is asked for
+    again: the new list takes its place, and the next call answers from it."""
     body = load_fixture(COMMODITIES_FIXTURE).response.body
     assert isinstance(body, str)
     first_record = json.loads(body)[:1]
@@ -787,32 +838,53 @@ def test_a_slot_never_answers_for_another_answer(
             httpx.Response(200, json=first_record),
         ]
     )
-    assert len(tasks.list_commodities().data) == 24936
-    assert len(tasks.list_commodities().data) == 24936, "from the entry and the slot"
-    cache.clear()
-    changed = tasks.list_commodities()
-    assert [c.hs10_code for c in changed.data] == [first_record[0]["hS10Code"]]
+    read = _read_ago(monkeypatch, ago, tasks.list_commodities)
+    answer = tasks.list_commodities()
     hit = tasks.list_commodities()
-    assert hit.data == changed.data
-    assert hit.meta.retrieved_at == _entry_time()
-    assert parses == [24936, 1]
-    assert route.call_count == 2
+    assert route.call_count == requests
+    assert len(answer.data) == (24936 if requests == 1 else 1)
+    assert _same(hit.data, answer.data)
+    assert hit.meta.retrieved_at == answer.meta.retrieved_at
+    asked = read if requests == 1 else read + timedelta(seconds=ago)
+    assert_time_between(answer.meta.retrieved_at, asked, asked + timedelta(minutes=5))
 
 
-def test_an_answer_the_cache_does_not_keep_is_parsed_every_time(
-    replay_fixture: ReplayFixture, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """An answer the cache does not store, one over the cache's bound say, has no entry
-    to tie records to: each call fetches and parses it, and the slot stays empty, so it
-    cannot answer for the entry a later answer gets."""
-    parses = _count_parses(monkeypatch)
-    route = replay_fixture("get_commodities", "all")
-    monkeypatch.setattr(cache, "set", lambda key, value, *, path: None)
-    tasks.list_commodities(search="wheat")
-    tasks.list_commodities(search="swine")
+def test_a_list_over_the_cache_s_bound_is_kept_all_the_same(respx_mock: respx.MockRouter) -> None:
+    """NOT RECORDED: the recorded list's first record followed by white space past the
+    cache's 16 MiB, changed in memory for a list that grew past the bound (conventions §10,
+    kind 4). The cache stores no such body, and the parsed list is kept beside it, so the
+    second call sends nothing, where each call fetched and parsed the list."""
+    body = load_fixture(COMMODITIES_FIXTURE).response.body
+    assert isinstance(body, str)
+    grown = json.dumps(json.loads(body)[:1]).encode("utf-8") + b" " * CACHE_MAX_BYTES
+    route = respx_mock.get(COMMODITIES_URL).mock(return_value=httpx.Response(200, content=grown))
+    first = tasks.list_commodities()
+    again = tasks.list_commodities()
+    assert len(cache) == 0, "the cache stored no body of that size"
+    assert route.call_count == 1
+    assert len(first.data) == 1
+    assert _same(again.data, first.data)
+    assert again.meta.retrieved_at == first.meta.retrieved_at
+
+
+def test_a_list_that_fails_the_model_is_asked_for_again(respx_mock: respx.MockRouter) -> None:
+    """NOT RECORDED as such: a 200 of JSON that is no list of commodities, a body of no shape
+    GATS sends, and then the recorded list served in memory (conventions §10, kinds 5 and 3).
+    The list that fails the model is neither cached nor kept, so the next call asks again and
+    answers, where the cache repeated the error for the rest of the day
+    (https://github.com/xippios/sdk-usda-gats/issues/44#issuecomment-7047434511)."""
+    body = load_fixture(COMMODITIES_FIXTURE).response.body
+    assert isinstance(body, str)
+    route = respx_mock.get(COMMODITIES_URL).mock(
+        side_effect=[
+            httpx.Response(200, json={"message": "maintenance"}),
+            httpx.Response(200, content=body.encode("utf-8")),
+        ]
+    )
+    with pytest.raises(ValidationError, match="Input should be a valid list"):
+        tasks.list_commodities()
+    assert len(tasks.list_commodities().data) == 24936
     assert route.call_count == 2
-    assert parses == [24936, 24936]
-    assert WRAPPER._parsed is None
 
 
 def test_list_commodities_checks_hs10_code_before_the_request(
@@ -828,9 +900,9 @@ async def test_commodities_over_mcp_are_cut_with_a_note_naming_the_filters(
     replay_fixture: ReplayFixture,
 ) -> None:
     """24,936 records keep the default bounds with a note naming the three filters and a
-    paged cap, since the client's cache keeps the list for a day: ``offset`` answers the
-    next rows from the cache, and a narrow query comes back whole, from the cache too
-    (sdk-core ADR-0047, ADR-0061, decision 9)."""
+    paged cap, since the client's cache holds the list for a day (sdk-core ADR-0047,
+    ADR-0061, decision 9): ``offset`` answers the next rows from the kept list, and a narrow
+    query comes back whole, from the kept list too."""
     route = replay_fixture("get_commodities", "all")
     payload = await mcp_call(server, "usda_gats_list_commodities", {})
     shown = len(payload["data"])
@@ -881,3 +953,5 @@ def test_list_routes_over_http(replay_fixture: ReplayFixture) -> None:
     assert len(fillets["data"]) == 114
     rejected = http.get("/usda-gats/list_commodities", params={"hs10_code": "03.04"})
     assert rejected.status_code == 422
+    unknown = http.get("/usda-gats/list_commodities", params={"product_type": "x"})
+    assert (unknown.status_code, unknown.json()["title"]) == (422, "UnknownCode")

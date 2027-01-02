@@ -381,7 +381,7 @@ async def test_customs_district_series_live(
 
 
 async def test_list_commodities_live(record_property: Callable[[str, object], None]) -> None:
-    """The HS10 list, one request; the product type's call from the cache."""
+    """The HS10 list, one request; the product type's call from the kept list."""
     result = await tasks.list_commodities_async(search="wheat")
     assert result.data
     assert all(

@@ -22,7 +22,8 @@ src/xippios/usda/gats/
   api/             one module per upstream operation, named after it in snake case without
                    the GATSData_ prefix, e.g. get_census_exports, get_countries,
                    get_un_trade_export_data_release_info; each returns core's Answer, and
-                   get_commodities keeps the parsed HS10 records of the cached answer
+                   get_commodities keeps the parsed HS10 list for a day in COMMODITIES,
+                   core's ParsedKeep
   tasks.py         also SERIES, the series' ceiling, core's Ceiling, and its two hooks
   params.py        also COUNTRIES, REGIONS, HS6_CODES, UNITS and DISTRICTS, the packaged lists
                    that a check or a name reads, and the checks of the arguments
@@ -49,7 +50,7 @@ tests/
   test_client.py   the client's wiring, the gateway's policy on a 429 through the client, and
                    the cache's paths and lifetimes
   test_lists.py    the list tasks answer the packaged lists without a call, and the HS10 list
-                   live, from the cache
+                   live, then from the kept list
   test_live_count.py  the tests of test_live.py run offline in file order with every request
                    answered HTTP 503: four attempts each, the total its docstring states
   test_params.py   the packaged lists, the enum and the argument checks

@@ -127,6 +127,8 @@ REGION_REASON = (
 packaged one or GATS's own."""
 NEWER_BY_ORIGIN = "origin='upstream' looks a newer code up in GATS's own list."
 """The way to a newer code, which a refusal of ``list_countries`` under ``packaged`` names."""
+REGION_AS_TEXT = "region_code must be one GATS region code as text"
+"""How ``list_countries`` refuses a ``region_code`` that is no text, a list of codes among them."""
 
 
 def _fetched(name: str) -> datetime:
@@ -275,9 +277,11 @@ def test_a_region_no_country_carries_is_refused_naming_the_closest(
         tasks.list_countries(region_code="Atlantis")
     assert unknown.value.closest == ()
     assert REGIONS_TASK in unknown.value.message, "no region is close: the list task"
-    with pytest.raises(InvalidRequestError, match="region_code") as number:
-        tasks.list_countries(region_code=5)  # type: ignore[arg-type]
-    assert NEWER_BY_ORIGIN not in number.value.message, "no list holds a number"
+    for no_text in (5, ["R05"]):
+        with pytest.raises(InvalidRequestError, match=REGION_AS_TEXT) as refused:
+            tasks.list_countries(region_code=no_text)  # type: ignore[arg-type]
+        assert f"got {no_text!r}. Nothing was sent." in refused.value.message
+        assert NEWER_BY_ORIGIN not in refused.value.message, "no list holds such a value"
     assert not respx_mock.calls
 
 
@@ -1272,11 +1276,12 @@ def test_a_region_or_a_parent_that_gats_s_own_list_lacks_too_is_refused(
     [
         ({"origin": "live"}, "origin must be 'packaged'"),
         ({"search": 2}, "search must be text, got 2"),
-        ({"region_code": 77}, "77 is not a text code: region_code takes the text codes"),
+        ({"region_code": 77}, REGION_AS_TEXT),
+        ({"region_code": [NEWER_REGION]}, REGION_AS_TEXT),
         ({"country_parent_code": 9}, "country_parent_code must be a two-character GATS country"),
         ({"country_parent_code": "CHN"}, "It is an ISO or GENC code"),
     ],
-    ids=["origin", "search", "region_type", "parent_type", "parent_iso"],
+    ids=["origin", "search", "region_type", "region_list", "parent_type", "parent_iso"],
 )
 def test_a_bad_argument_beside_a_newer_region_or_parent_sends_no_request(
     newer_lists: respx.Route, bad: dict[str, object], words: str

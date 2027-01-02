@@ -18,11 +18,12 @@ GATS packages five of its lists, all of them records: ``unitsOfMeasure`` is a li
 integer ids, which makes ``UnitOfMeasureId``, core's default name for its id field
 ``unitOfMeasureId`` (ids 0 to 107; the name ``"Crates"`` of ids 33 and 105 gets ``_<id>``
 appended, ``CRATES_33`` and ``CRATES_105``); ``regions``, ``countries``, ``HS6Commodities``
-and ``customsDistricts`` stay tables, not enums: ``params`` checks partner codes, HS6 codes
-and customs-district ids against three of them, and the ``list_*`` tasks answer from all
-five. The HS10 list, ``GATSData_GetCommodities``, is not packaged: 24,936 records and 7.6 MB,
-which ``tasks.list_commodities`` fetches live. The list endpoints take the api.data.gov key,
-so ``DATA_GOV_API_KEY`` must be in the environment; run from the repository root::
+and ``customsDistricts`` stay tables, not enums: the tasks check regions, country codes,
+six-digit HS6 codes and customs-district ids against them (conventions §5), and the
+``list_*`` tasks answer from all five. The HS10 list, ``GATSData_GetCommodities``, is not
+packaged: 24,936 records and 7.6 MB, which ``tasks.list_commodities`` fetches live. The list
+endpoints take the api.data.gov key, so ``DATA_GOV_API_KEY`` must be in the environment; run
+from the repository root::
 
     uv run python scripts/refresh_reference.py
 

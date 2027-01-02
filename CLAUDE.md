@@ -49,10 +49,11 @@ holds what the package does with it; `_client.classify` maps nothing of GATS's o
   strictly later than the vintage it takes back, by core's `newer_than` with
   `params.validate_since`, which refuses a time with a zone, or a text that is no ISO date
   and time, before the request (conventions §4; sdk-core ADR-0061, decision 4). Three
-  filters refuse a value that no record carries rather than answer an empty list, by core's
-  `UnknownCode`: a `region_code` that the regions list lacks, a `country_parent_code` that the
-  countries list lacks, and a `product_type` that no record of the HS10 list carries, once the
-  list is read, naming the day of that read, the closest types and the four it carries
+  filters of the list tasks refuse a value that no record carries rather than answer an empty
+  list, by core's `UnknownCode`: a `region_code` that the regions list lacks, a
+  `country_parent_code` that the countries list lacks, and a `product_type` that no record of
+  the HS10 list carries, once the list is read, naming the day of that read, the closest types
+  and the four it carries
   (https://github.com/xippios/sdk-usda-gats/issues/31).
   A code, the region's among them, is checked as the next item says, and a prefix, a `search`
   or a year that matches no record answers the empty list:

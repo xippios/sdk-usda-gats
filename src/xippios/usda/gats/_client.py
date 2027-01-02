@@ -125,10 +125,11 @@ DEFAULT_TTL = 300.0
 """Seconds a cached answer of any other path answers: five minutes, core's default.
 
 A Census month or a customs-district month, the packaged lists' paths that the reference
-refresh reads and every path that no longer prefix names. Within it, a narrower filter on a month
-already read and the next rows of a cut tool are the cache's (sdk-core ADR-0061, decisions
-9 and 11), and a month that Census revises in those minutes keeps its earlier figures until the
-entry expires.
+refresh reads and the look-up of a newer code, whose answer core keeps a day beside this cache
+(``tasks``, "Newer codes"), and every path that no longer prefix names. Within it, a narrower
+filter on a month already read and the next rows of a cut tool are the cache's (sdk-core
+ADR-0061, decisions 9 and 11), and a month that Census revises in those minutes keeps its
+earlier figures until the entry expires.
 """
 
 RELEASE_DATES_TTL = 3600.0

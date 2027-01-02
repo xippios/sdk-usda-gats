@@ -12,23 +12,21 @@ from xippios.core.http import status_for
 from xippios.core.testing import load_fixture
 
 from xippios.usda.gats import enums, params
-from xippios.usda.gats.errors import REPORTER_REASON, UN_PARTNER_REASON
+from xippios.usda.gats.errors import HS6_REASON, REPORTER_REASON, UN_PARTNER_REASON
 from xippios.usda.gats.models import Country, UnitOfMeasure
 from xippios.usda.gats.params import (
+    HS6_CODES,
     PACKAGE,
     PACKAGED_LISTS,
+    closest_hs6_codes,
     leaf_last_month,
     leaf_note,
     shared_three_letter_code,
     validate_country_code,
     validate_customs_district_id,
-    validate_hs6_code,
     validate_hs6_prefix,
     validate_hs10_code,
     validate_month,
-    validate_partner_code,
-    validate_partner_month,
-    validate_reporter_code,
     validate_statistical_year_month,
     validate_year,
 )
@@ -167,14 +165,14 @@ def test_listed_partner_codes_pass(code: str) -> None:
     """``BV`` (Bouvet Island) is listed without trade; ``GE`` was discontinued in 199009
     and still passes here: the months before it may hold its trade, and the tasks answer
     the months after it with an empty list and ``leaf_note``."""
-    assert validate_partner_code(code) == code
+    assert validate_country_code(code, "partner_code") == code
 
 
 def test_the_recorded_unknown_partner_is_refused_without_a_close_code() -> None:
     """``ZZ``, which GATS answers with ``[]`` (``unknown_partner.json``): no listed code is
     close by difflib's measure, so the message names two examples instead."""
     with pytest.raises(UnknownCode) as info:
-        validate_partner_code("ZZ")
+        validate_country_code("ZZ", "partner_code")
     error = info.value
     assert isinstance(error, InvalidRequestError)
     assert status_for(error) == 422
@@ -189,7 +187,7 @@ def test_the_recorded_unknown_partner_is_refused_without_a_close_code() -> None:
         "'ZZ' is not a partner_code in the packaged countries list (fetched 2026-10-28)."
     )
     assert 'e.g. "CH" (China), "MX" (Mexico)' in error.message
-    assert f"{COUNTRIES_TASK} lists every one and searches them by name, ISO or GENC code" in (
+    assert f"{COUNTRIES_TASK} lists the packaged ones and searches them by name, ISO or GENC" in (
         error.message
     )
     assert "Did you mean" not in error.message
@@ -204,34 +202,40 @@ def test_the_recorded_unknown_partner_is_refused_without_a_close_code() -> None:
 )
 def test_an_unknown_code_names_the_closest_known_ones(value: str, closest: tuple[str, str]) -> None:
     with pytest.raises(UnknownCode) as info:
-        validate_partner_code(value)
+        validate_country_code(value, "partner_code")
     assert info.value.closest[0] == closest
     assert len(info.value.closest) <= 3
     assert f"Did you mean {closest[0]} ({closest[1]})" in info.value.message
 
 
 @pytest.mark.parametrize(
-    ("value", "closest"),
+    ("value", "meant"),
     [
-        ("CHN", [("CH", "China"), ("CN", "Comoros")]),
-        ("chn", [("CH", "China"), ("CN", "Comoros")]),
-        ("USA", [("US", "United States"), ("SA", "Saudi Arabia"), ("RS", "Russia")]),
-        ("DEU", [("GM", "Germany"), ("GE", "Germany, Federal Republic (Former)")]),
-        ("CHE", [("SR", "Switzerland"), ("SZ", "Switzerland"), ("CH", "China")]),
+        ("CHN", "CH (China)"),
+        ("chn", "CH (China)"),
+        (" Chn ", "CH (China)"),
+        ("USA", "US (United States)"),
+        ("DEU", "GM (Germany), GE (Germany, Federal Republic (Former))"),
+        ("CHE", "SR (Switzerland), SZ (Switzerland)"),
     ],
 )
-def test_an_iso_or_genc_code_leads_to_its_partner_code_first(
-    value: str, closest: list[tuple[str, str]]
+def test_an_iso_or_genc_code_is_refused_naming_its_partner_codes_alone(
+    value: str, meant: str
 ) -> None:
-    """An exact ``isO3Code`` or ``gencCode`` match comes before difflib's: ``CHN`` names
-    ``CH`` (China) before ``CN`` (Comoros), which is close by its letters. ``CHE`` is the
-    ISO code of two Switzerland codes; the current one, ``SR``, comes before ``SZ``,
-    discontinued in 198712."""
+    """An ``isO3Code`` or ``gencCode`` is no code of GATS's own, whatever its list holds by now,
+    so core's ``hints`` explain it: the refusal names the codes it leads to and no other, where
+    ``CHN`` named ``CN`` (Comoros) too, which is close by its letters, and leaves out that the
+    packaged list may be out of date (sdk-core ADR-0045, decision 3). ``CHE`` is the ISO code of
+    two Switzerland codes; the current one, ``SR``, comes before ``SZ``, discontinued in
+    198712. The value is read as core reads it, stripped and without case."""
     with pytest.raises(UnknownCode) as info:
-        validate_partner_code(value)
-    assert list(info.value.closest) == closest
-    first, name = closest[0]
-    assert f"Did you mean {first} ({name})" in info.value.message
+        validate_country_code(value, "partner_code")
+    assert info.value.closest == ()
+    assert (
+        "Nothing was sent. It is an ISO or GENC code, and GATS's country codes are its own. Did "
+        f"you mean {meant}? "
+    ) in info.value.message
+    assert OUT_OF_DATE not in info.value.message
 
 
 def test_three_blanks_are_no_iso_code() -> None:
@@ -240,25 +244,25 @@ def test_three_blanks_are_no_iso_code() -> None:
     blank = [r["countryCode"] for r in packaged.records if r["isO3Code"] == "   "]
     assert blank == ["18", "MQ", "WQ"]
     with pytest.raises(UnknownCode) as info:
-        validate_partner_code("   ")
+        validate_country_code("   ", "partner_code")
     assert not {code for code, _ in info.value.closest} & set(blank)
 
 
 @pytest.mark.parametrize("value", [1, None, ("CH",)])
 def test_a_partner_code_that_is_not_text_is_refused(value: object) -> None:
     with pytest.raises(InvalidRequestError, match="partner_code must be a two-character") as info:
-        validate_partner_code(value)  # type: ignore[arg-type]
+        validate_country_code(value, "partner_code")  # type: ignore[arg-type]
     assert not isinstance(info.value, UnknownCode)
     assert f"{COUNTRIES_TASK} lists them" in info.value.message
 
 
 def test_a_leaf_after_its_month_is_noted_in_every_word_of_the_former_refusal() -> None:
     """``D1`` (Denmark) reads ``discontinuedOn`` ``"198712"`` and is no other code's
-    parent: the check passes it for 2026-08, ``leaf_last_month`` names its last month, and
+    parent: the check passes it, ``leaf_last_month`` names its last month, and
     the note of the empty answer keeps every word of the refusal it replaced, its month,
     its parent where it has one and the listed codes of the same name, but for what the
     task answers (https://github.com/xippios/sdk-usda-gats/issues/57, part 7, way P2)."""
-    assert validate_partner_month("D1", 2026, 8) == "D1"
+    assert validate_country_code("D1", "partner_code") == "D1"
     assert leaf_last_month("D1") == "198712"
     assert leaf_note("D1", [(2026, 8)], whole=True) == (
         "partner_code 'D1' (Denmark) was discontinued in 198712 (discontinuedOn in "
@@ -326,8 +330,26 @@ def test_a_discontinued_parent_passes_for_a_current_month(code: str) -> None:
     of its children would answer (``Y1_2026_8.json``, holding every HS10 code of
     ``AC_2026_8.json`` at no lower a value), ``AS`` with the records of ``A2`` apart from
     the code while ``NF`` was empty; ``SZ`` was not."""
-    assert validate_partner_month(code, 2026, 8) == code
+    assert validate_country_code(code, "partner_code") == code
     assert leaf_last_month(code) is None
+
+
+def test_a_code_that_gats_added_since_has_no_last_month() -> None:
+    """A code of GATS's own list alone, which a look-up admitted, has no packaged record: it
+    counts as no discontinued leaf, and the Census tasks request its months as they request a
+    current code's (sdk-core ADR-0074)."""
+    assert leaf_last_month("Q9") is None
+
+
+def test_a_leaf_note_says_what_was_looked_up_in_place_of_nothing_sent() -> None:
+    """A customs district that the packaged list lacks is looked up before the leaf's month is
+    answered, so ``Nothing was sent.`` is then untrue (conventions §5)."""
+    looked_up = "The call looked up customs district 62 in GATS's own list of customsDistricts. "
+    note = leaf_note("D1", [(2026, 8)], whole=True, looked_up=looked_up)
+    assert f"answers the empty list. {looked_up}No data was requested. Listed under" in note
+    assert "Nothing was sent." not in note
+    passed = leaf_note("D1", [(1988, 1)], whole=False, looked_up=looked_up)
+    assert passed == leaf_note("D1", [(1988, 1)], whole=False)
 
 
 @pytest.mark.parametrize(
@@ -336,7 +358,6 @@ def test_a_discontinued_parent_passes_for_a_current_month(code: str) -> None:
 )
 def test_a_month_at_or_before_the_discontinuation_passes(code: str, year: int, month: int) -> None:
     """The ``discontinuedOn`` month itself passes; a current code has no last month."""
-    assert validate_partner_month(code, year, month) == code
     last = leaf_last_month(code)
     assert last is None or f"{year:04d}{month:02d}" <= last
 
@@ -361,15 +382,6 @@ def test_discontinuation_months_compare_as_upstream_writes_them() -> None:
     assert "199012" <= last < "199101"
     assert "discontinued in 199091 " in leaf_note("YS", [(1991, 1)], whole=True)
     assert " 1991-01 (199101) answers the empty list" in leaf_note("YS", [(1991, 1)], whole=True)
-
-
-def test_validate_partner_month_checks_the_code_the_year_and_the_month_first() -> None:
-    with pytest.raises(UnknownCode):
-        validate_partner_month("ZZ", 2026, 8)
-    with pytest.raises(InvalidRequestError, match="four-digit year"):
-        validate_partner_month("SZ", 26, 8)
-    with pytest.raises(InvalidRequestError, match="month must be a whole number"):
-        validate_partner_month("SZ", 2026, 13)
 
 
 def _parents_and_leaves() -> tuple[set[str], set[str]]:
@@ -399,7 +411,7 @@ def test_every_discontinued_leaf_has_its_last_month_and_no_parent_has_one() -> N
     packaged = PackagedList.load(PACKAGE, "countries")
     for record in packaged.records:
         code, ended = str(record["countryCode"]), record["discontinuedOn"]
-        assert validate_partner_month(code, 2026, 8) == code, code
+        assert validate_country_code(code, "partner_code") == code, code
         assert leaf_last_month(code) == (str(ended) if code in leaves else None), code
     for code in parents:
         assert leaf_last_month(code) is None, code
@@ -445,7 +457,7 @@ def test_an_unknown_customs_district_names_the_nearest_ids(
         f"{district} is not a customs_district_id in the packaged customsDistricts list "
         "(fetched 2026-10-28). Nothing was sent. Did you mean "
     )
-    assert f"{DISTRICTS_TASK} lists the ids" in error.message
+    assert f"{DISTRICTS_TASK} lists the packaged ids" in error.message
     assert "partner code" not in error.message, "the partner reason is the countries list's"
     assert error.message.endswith(OUT_OF_DATE)
 
@@ -565,13 +577,13 @@ UN_RELEASES = [
 def test_listed_reporter_codes_pass(code: str) -> None:
     """``AS`` (Australia) and ``NO`` (Norway) were discontinued in 198712 and pass: the UN
     Trade check is membership only."""
-    assert validate_reporter_code(code) == code
+    assert validate_country_code(code, "reporter_code", reason=REPORTER_REASON) == code
 
 
 def test_an_unknown_reporter_names_the_parameter_and_its_own_reason() -> None:
     """``ZZ``, which GATS answers with ``[]`` (``unknown_reporter.json``)."""
     with pytest.raises(UnknownCode) as info:
-        validate_reporter_code("ZZ")
+        validate_country_code("ZZ", "reporter_code", reason=REPORTER_REASON)
     error = info.value
     assert status_for(error) == 422
     assert (error.param, error.value, error.list_name) == ("reporter_code", "ZZ", "countries")
@@ -583,9 +595,9 @@ def test_an_unknown_reporter_names_the_parameter_and_its_own_reason() -> None:
     assert REPORTER_REASON in error.message
     assert "partner" not in error.message
     with pytest.raises(UnknownCode, match=r"Did you mean IC \(Iceland\)"):
-        validate_reporter_code("ISL")
+        validate_country_code("ISL", "reporter_code", reason=REPORTER_REASON)
     with pytest.raises(InvalidRequestError, match="reporter_code must be a two-character") as text:
-        validate_reporter_code(None)  # type: ignore[arg-type]
+        validate_country_code(None, "reporter_code")  # type: ignore[arg-type]
     assert not isinstance(text.value, UnknownCode)
 
 
@@ -601,11 +613,11 @@ def test_the_membership_check_names_the_parameter_it_was_given_as() -> None:
     )
     assert info.value.message.endswith(f"{UN_PARTNER_REASON} {OUT_OF_DATE}")
     with pytest.raises(UnknownCode) as census:
-        validate_partner_code("ZZ")
+        validate_country_code("ZZ", "partner_code")
     assert "GATS answers an unknown partner code with an empty result" in census.value.message
     with pytest.raises(UnknownCode) as close:
         validate_country_code("AUS", "reporter_code", reason=REPORTER_REASON)
-    assert close.value.closest[:2] == (("A2", "Australia"), ("AS", "Australia")), (
+    assert "Did you mean A2 (Australia), AS (Australia)?" in close.value.message, (
         "the current code first, as for every ISO code"
     )
 
@@ -669,6 +681,7 @@ def test_the_un_release_lists_show_no_rule_for_codes_sharing_an_iso_code() -> No
     [
         ("AUS", True),
         ("aus", True),
+        (" aus ", True),
         ("FRA", True),
         ("ISL", False),
         ("CHN", False),
@@ -679,32 +692,22 @@ def test_the_un_release_lists_show_no_rule_for_codes_sharing_an_iso_code() -> No
     ],
 )
 def test_shared_three_letter_code(value: object, shared: bool) -> None:
-    """``AUS`` is the ISO code of ``A2`` and ``AS``, read in capitals; ``ISL`` and ``CHN``
+    """``AUS`` is the ISO code of ``A2`` and ``AS``, read as core reads a hint; ``ISL`` and ``CHN``
     lead to one code each; a listed code, unknown text or no text is no shared code."""
     assert shared_three_letter_code(value) is shared
 
 
 def test_reporters_rank_only_the_codes_a_shared_iso_code_leads_to() -> None:
     """Without reporters the current code comes first (``A2``); with the UN Trade release
-    list's reporters, the one it holds (``AS``). The codes core's ``closest`` adds keep
-    their place after the three-letter matches: ``CH`` (China) stays third for ``CHE``
-    though it reports and ``SZ`` does not."""
+    list's reporters, the one it holds (``AS``)."""
     reporters = _reporters("get_un_trade_export_data_release_info")
-    with pytest.raises(UnknownCode) as plain:
-        validate_reporter_code("AUS")
-    assert plain.value.closest[:2] == (("A2", "Australia"), ("AS", "Australia"))
-    with pytest.raises(UnknownCode) as ranked:
-        validate_reporter_code("AUS", reporters=reporters)
-    assert ranked.value.closest[:2] == (("AS", "Australia"), ("A2", "Australia"))
-    assert "Did you mean AS (Australia), A2 (Australia)" in ranked.value.message
-    with pytest.raises(UnknownCode) as partner:
-        validate_country_code("NOR", "partner_code", reason=UN_PARTNER_REASON, reporters=reporters)
-    assert partner.value.closest[:2] == (("NO", "Norway"), ("N3", "Norway"))
-    with pytest.raises(UnknownCode) as swiss:
-        validate_reporter_code("CHE", reporters=reporters)
-    assert [code for code, _ in swiss.value.closest] == ["SR", "SZ", "CH"]
-    assert "CH" in reporters
-    assert validate_reporter_code("AS", reporters=reporters) == "AS"
+    with pytest.raises(UnknownCode, match=r"Did you mean A2 \(Australia\), AS \(Australia\)\?"):
+        validate_country_code("AUS", "reporter_code")
+    with pytest.raises(UnknownCode, match=r"Did you mean AS \(Australia\), A2 \(Australia\)\?"):
+        validate_country_code("AUS", "reporter_code", reporters=reporters)
+    with pytest.raises(UnknownCode, match=r"Did you mean NO \(Norway\), N3 \(Norway\)\?"):
+        validate_country_code("NOR", "partner_country_code", reporters=reporters)
+    assert validate_country_code("AS", "reporter_code", reporters=reporters) == "AS"
 
 
 def test_every_un_reporter_and_partner_recorded_passes_without_a_discontinuation_check() -> None:
@@ -726,7 +729,6 @@ def test_every_un_reporter_and_partner_recorded_passes_without_a_discontinuation
         for field in ("reporterCountryCode", "partnerCountryCode")
     }
     for code in sorted(reporters | codes):
-        assert validate_reporter_code(code) == code
         assert validate_country_code(code, "partner_code", reason=UN_PARTNER_REASON) == code
     assert {"AS", "NO", "DA", "IT", "NZ"} <= reporters | codes
     assert leaf_last_month("DA") == "198712"
@@ -734,22 +736,15 @@ def test_every_un_reporter_and_partner_recorded_passes_without_a_discontinuation
     assert leaf_last_month("AS") is None
 
 
-@pytest.mark.parametrize("code", ["030444", "070700", "010110", "0304", "03", "0", "99999"])
-def test_hs6_codes_and_prefixes_pass(code: str) -> None:
-    """A full code from the packaged list, or a prefix of 1 to 5 digits, accepted as digits
-    whether or not a listed code starts with it (``"99999"``)."""
-    assert validate_hs6_code(code) == code
-
-
-def test_every_packaged_and_every_recorded_hs6_code_passes() -> None:
+def test_every_recorded_hs6_code_is_packaged() -> None:
+    """The refusal of a six-digit code rests on it: no recorded UN Trade record carries an HS6
+    code that GATS's own list lacks."""
     packaged = PackagedList.load(PACKAGE, "HS6Commodities")
     listed = {str(record["hS6Code"]) for record in packaged.records}
     recorded = {
         str(r["hS6Code"]) for endpoint, case in UN_DATA for r in _fixture_records(endpoint, case)
     }
     assert recorded <= listed
-    for code in sorted(listed):
-        assert validate_hs6_code(code) == code
 
 
 @pytest.mark.parametrize(
@@ -784,9 +779,11 @@ def test_every_packaged_and_every_recorded_hs6_code_passes() -> None:
 def test_a_full_hs6_code_the_list_lacks_names_the_codes_sharing_its_digits(
     code: str, closest: list[tuple[str, str]]
 ) -> None:
-    """``020119`` is not listed: the codes of its heading, 0201, come first, nearest first."""
+    """``020119`` is not listed: the codes of its heading, 0201, come first, nearest first. The
+    UN Trade tasks hand ``closest_hs6_codes`` to the look-up, which asks it for the codes of
+    GATS's own list."""
     with pytest.raises(UnknownCode) as info:
-        validate_hs6_code(code)
+        HS6_CODES.check("hs6_code", code, closest=closest_hs6_codes, reason=HS6_REASON)
     error = info.value
     assert status_for(error) == 422
     assert (error.param, error.value, error.list_name, error.fetched) == (
@@ -801,8 +798,15 @@ def test_a_full_hs6_code_the_list_lacks_names_the_codes_sharing_its_digits(
         f"{code!r} is not a hs6_code in the packaged HS6Commodities list (fetched "
         f"2026-10-28). Nothing was sent. Did you mean {first} ({name}), "
     )
-    assert f"{HS6_TASK} lists the codes" in error.message
+    assert f"{HS6_TASK} lists the packaged codes" in error.message
     assert "partner" not in error.message
+
+
+def test_a_code_of_gats_own_list_that_is_no_number_is_close_to_no_hs6_code() -> None:
+    """GATS's own list may hold by now a code that is no six digits: it is passed over, and the
+    refusal never fails on it."""
+    names = {"020110": "Carcass", "0201AB": "Letters", "": "None", "020120": "Bone in"}
+    assert closest_hs6_codes("020119", names) == [("020110", "Carcass"), ("020120", "Bone in")]
 
 
 @pytest.mark.parametrize(
@@ -822,21 +826,18 @@ def test_a_full_hs6_code_the_list_lacks_names_the_codes_sharing_its_digits(
 )
 def test_other_hs6_filters_are_refused(code: object) -> None:
     """Seven digits, punctuation, spaces, letters, full-width or superscript digits, a
-    number: refused as malformed, before any list is read, by both HS6 checks."""
-    for check in (validate_hs6_code, validate_hs6_prefix):
-        with pytest.raises(
-            InvalidRequestError, match="hs6_code must be 1 to 6 digits as text"
-        ) as info:
-            check(code)  # type: ignore[arg-type]
-        assert not isinstance(info.value, UnknownCode)
-        assert f"{HS6_TASK} lists the codes" in info.value.message
+    number: refused as malformed, before any list is read."""
+    with pytest.raises(InvalidRequestError, match="hs6_code must be 1 to 6 digits as text") as info:
+        validate_hs6_prefix(code)  # type: ignore[arg-type]
+    assert not isinstance(info.value, UnknownCode)
+    assert f"{HS6_TASK} lists the codes" in info.value.message
 
 
-@pytest.mark.parametrize("code", ["030444", "020119", "999999", "0201", "02", "0"])
+@pytest.mark.parametrize("code", ["030444", "020119", "999999", "99999", "0201", "02", "0"])
 def test_the_hs6_prefix_check_is_the_shape_alone(code: str) -> None:
     """``list_hs6_commodities``'s filter: 1 to 6 digits pass, a six-digit code the packaged
     list lacks (``"020119"``) included, since it selects nothing from that list; the UN
-    Trade filter's check refuses that code."""
+    Trade tasks look that code up at GATS."""
     assert validate_hs6_prefix(code) == code
 
 

@@ -16,7 +16,8 @@ src/xippios/usda/gats/
   _client.py       also LIFETIMES, how long the cache keeps every answer, by path prefix,
                    and the gateway of xippios.usda.fas, with no data path, whose policy
                    keeps the key's quota
-  errors.py        the reasons UnknownCode names for GATS's codes (conventions §5)
+  errors.py        the reasons UnknownCode names for GATS's codes, true of the packaged list and
+                   of GATS's own (conventions §5)
   models.py        also ProductType, written by hand for the value set the two release lists
                    document; each code field declares the packaged list that names it
   api/             one module per upstream operation, named after it in snake case without
@@ -24,9 +25,11 @@ src/xippios/usda/gats/
                    get_un_trade_export_data_release_info; each returns core's Answer, and
                    get_commodities keeps the parsed HS10 list for a day in COMMODITIES,
                    core's ParsedKeep
-  tasks.py         also SERIES, the series' ceiling, core's Ceiling, and its two hooks
+  tasks.py         also SERIES, the series' ceiling, core's Ceiling, and its two hooks, and the
+                   look-ups of a country, a district and an HS6 code that the packaged lists lack
   params.py        also COUNTRIES, REGIONS, HS6_CODES, UNITS and DISTRICTS, the packaged lists
-                   that a check or a name reads, and the checks of the arguments
+                   that a check, a look-up or a name reads, and the checks of the arguments that
+                   send nothing
   enums.py         IntEnum UnitOfMeasureId from the packaged unitsOfMeasure; never edited by
                    hand
   reference/       countries, regions, HS6Commodities, unitsOfMeasure and customsDistricts as
@@ -45,7 +48,8 @@ scripts/
                    of August 2026; it records an empty answer and stops at a refusal
 tests/
   conftest.py      also over_rate_limit, the gateway's 429 that no GATS recording holds, built
-                   once for the tests of test_client.py and test_tasks.py that serve it
+                   once for the tests of test_client.py and test_tasks.py that serve it, and
+                   newer_lists, GATS's three lists each with one code that the packaged one lacks
   test_api.py      replay tests for the endpoint wrappers
   test_client.py   the client's wiring, the gateway's policy on a 429 through the client, and
                    the cache's paths and lifetimes

@@ -1,15 +1,19 @@
 """Replay tests on recorded fixtures, at least one per task (conventions §10).
 
-``/add-endpoint`` and ``/record-fixture`` add them.
+``/add-endpoint`` and ``/record-fixture`` add them. No recording holds a code that GATS added
+after the package was built, so the tests of the look-up read ``newer_lists`` of ``conftest.py``,
+GATS's recorded lists of codes with one record added to each in memory, and some give recorded
+rows, or a recorded release list, such a code, as each of them says.
 """
 
 import argparse
 import inspect
 import json
+import re
 import sys
 from collections import Counter
 from collections.abc import Callable, Iterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -39,7 +43,7 @@ from xippios.core.testing import (
 )
 
 from xippios.usda.gats import tasks
-from xippios.usda.gats._client import BASE_URL, cache
+from xippios.usda.gats._client import BASE_URL, cache, client
 from xippios.usda.gats.mcp import run, server
 from xippios.usda.gats.models import DataReleaseInfo, ProductType, UNTradeDataReleaseInfo
 
@@ -56,6 +60,12 @@ RE_EXPORTS = "get_census_re_exports"
 DISTRICT_EXPORTS = "get_customs_districts_exports"
 DISTRICT_IMPORTS = "get_customs_districts_imports"
 DISTRICT_RE_EXPORTS = "get_customs_districts_re_exports"
+COUNTRY_LIST = "get_countries"
+DISTRICT_LIST = "get_customs_districts"
+HS6_LIST = "get_hs6_commodities"
+COUNTRY_LIST_URL = f"{BASE_URL}/api/gats/countries"
+DISTRICT_LIST_URL = f"{BASE_URL}/api/gats/customsDistricts"
+HS6_LIST_URL = f"{BASE_URL}/api/gats/HS6Commodities"
 IC_RE_EXPORTS_URL = f"{BASE_URL}/api/gats/censusReExports/partnerCode/IC/year/2026/month/8"
 IC_DISTRICT_EXPORTS_URL = (
     f"{BASE_URL}/api/gats/customsDistrictExports/partnerCode/IC/year/2026/month/8"
@@ -447,17 +457,6 @@ def test_a_refusal_from_the_cached_list_says_when_it_was_fetched(
 
 def test_arguments_are_checked_before_any_request(respx_mock: respx.MockRouter) -> None:
     """respx is active with no routes mounted, so any upstream call would fail loudly."""
-    with pytest.raises(UnknownCode, match="'ZZ' is not a partner_code") as unknown:
-        tasks.get_census_exports("ZZ", 2026, 8)
-    assert unknown.value.closest == ()
-    assert 'e.g. "CH" (China), "MX" (Mexico)' in unknown.value.message
-    assert (
-        "list_countries (over MCP, the tool usda_gats_list_countries) lists every one"
-        in unknown.value.message
-    )
-    with pytest.raises(UnknownCode, match=r"Did you mean CH \(China\)") as close:
-        tasks.get_census_imports("ch", 2026, 8)
-    assert close.value.closest[0] == ("CH", "China")
     for month in (0, 13):
         with pytest.raises(InvalidRequestError, match="month must be a whole number from 1"):
             tasks.get_census_exports("CH", 2026, month)
@@ -472,8 +471,8 @@ def test_arguments_are_checked_before_any_request(respx_mock: respx.MockRouter) 
     with pytest.raises(InvalidRequestError, match='product_type must be "X" \\(exports\\)'):
         tasks.get_census_release_dates("Q")  # type: ignore[arg-type]
     for task in DATA_TASKS[2:]:  # get_census_reexports and the three district month tasks
-        with pytest.raises(UnknownCode, match="'ZZ' is not a partner_code"):
-            task("ZZ", 2026, 8)
+        with pytest.raises(InvalidRequestError, match="partner_code must be a two-character"):
+            task(1, 2026, 8)
         with pytest.raises(InvalidRequestError, match="month must be a whole number from 1"):
             task("IC", 2026, 0)
         with pytest.raises(InvalidRequestError, match="hs10_code must be 1 to 10 digits"):
@@ -914,31 +913,27 @@ def test_a_child_of_australia_or_a_numbered_code_answers_the_exports_as_recorded
 def test_an_iso_code_leads_to_the_partner_code_before_any_request(
     respx_mock: respx.MockRouter,
 ) -> None:
-    """``CHN`` is China's ISO and GENC code: the refusal names ``CH`` first, before ``CN``
-    (Comoros), which difflib finds close by its letters."""
+    """``CHN`` is China's ISO and GENC code and no code of GATS's own, whatever GATS's list holds
+    by now: the refusal says so and names ``CH`` alone, by core's ``hints``, and reads no list
+    (sdk-core ADR-0045, decision 3; ADR-0074). Such a refusal names no closest codes."""
     with pytest.raises(UnknownCode) as info:
         tasks.get_census_exports("CHN", 2026, 8)
-    assert info.value.closest[:2] == (("CH", "China"), ("CN", "Comoros"))
-    assert "Did you mean CH (China), CN (Comoros)?" in info.value.message
+    assert info.value.closest == ()
+    assert str(info.value) == (
+        "'CHN' is not a partner_code in the packaged countries list (fetched 2026-10-28). Nothing "
+        "was sent. It is an ISO or GENC code, and GATS's country codes are its own. Did you mean "
+        "CH (China)? GATS answers an unknown partner code with an empty result, the same as a "
+        "partner without trade, so the package refuses it."
+    )
     with pytest.raises(UnknownCode, match=r"Did you mean IC \(Iceland\)"):
         tasks.get_customs_district_imports("ISL", 2026, 8)
     assert respx_mock.calls.call_count == 0
 
 
 @pytest.mark.parametrize("task", DISTRICT_TASKS, ids=[t.__name__ for t in DISTRICT_TASKS])
-def test_an_unknown_customs_district_is_refused_before_any_request(
+def test_a_customs_district_that_is_no_integer_is_refused_before_any_request(
     respx_mock: respx.MockRouter, task: Callable[..., Any]
 ) -> None:
-    with pytest.raises(UnknownCode) as info:
-        task("IC", 2026, 8, customs_district_id=12)
-    assert info.value.closest == (
-        (11, "PHILADELPHIA, PA."),
-        (13, "BALTIMORE, MD."),
-        (10, "NEW YORK, N.Y."),
-    )
-    assert info.value.message.startswith(
-        "12 is not a customs_district_id in the packaged customsDistricts list"
-    )
     with pytest.raises(InvalidRequestError, match="customs_district_id must be an integer"):
         task("IC", 2026, 8, customs_district_id=True)
     assert respx_mock.calls.call_count == 0
@@ -1198,12 +1193,14 @@ async def test_the_district_and_re_export_tools_end_to_end(
     assert (whole["meta"]["vintage"], new_york["meta"]["vintage"]) == (None, None)
     assert sent_urls(district) == [IC_DISTRICT_RE_EXPORTS_URL]
     assert sent_urls(re_exports) == [IC_RE_EXPORTS_URL]
+    districts = replay_fixture(DISTRICT_LIST, "all")
     with pytest.raises(AssertionError, match="error: UnknownCode: 12 is not a customs_district_id"):
         await mcp_call(
             server,
             "usda_gats_get_customs_district_reexports",
             {**arguments, "customs_district_id": 12},
         )
+    assert sent_urls(districts) == [DISTRICT_LIST_URL], "looked up at GATS before the refusal"
     ended = await mcp_call(
         server, "usda_gats_get_census_reexports", {**arguments, "partner_code": "GC"}
     )
@@ -1556,8 +1553,10 @@ async def test_mcp_tool_call_end_to_end_names_the_filter_when_cut(
     assert len(chapter["data"]) == 26
     assert "note" not in chapter
     assert sent_urls(data) == [CH_EXPORTS_URL], "the narrower filter is the cache's answer"
+    countries = replay_fixture(COUNTRY_LIST, "all")
     with pytest.raises(AssertionError, match="error: UnknownCode: 'ZZ' is not a partner_code"):
         await mcp_call(server, "usda_gats_get_census_exports", {**arguments, "partner_code": "ZZ"})
+    assert sent_urls(countries) == [COUNTRY_LIST_URL], "looked up at GATS before the refusal"
 
 
 @pytest.mark.anyio
@@ -1708,6 +1707,7 @@ def test_values_are_json_numbers_over_http(replay_fixture: ReplayFixture) -> Non
         r["value"] for r in _recorded(EXPORTS, "CH_2026_8") if str(r["hS10Code"]).startswith("0201")
     ]
     assert all(_json_number(row["value"]) for row in response.json()["data"])
+    replay_fixture(COUNTRY_LIST, "all")
     rejected = http.get("/usda-gats/get_census_exports", params={**params, "partner_code": "ZZ"})
     assert rejected.status_code == 422
     assert rejected.json()["title"] == "UnknownCode"
@@ -1735,6 +1735,7 @@ def test_values_are_json_numbers_over_http(replay_fixture: ReplayFixture) -> Non
     assert new_york.status_code == 200, new_york.text
     assert len(new_york.json()["data"]) == 16
     assert {row["customs_district_id"] for row in new_york.json()["data"]} == {10}
+    replay_fixture(DISTRICT_LIST, "all")
     unknown = http.get(
         "/usda-gats/get_customs_district_exports", params={**district, "customs_district_id": 12}
     )
@@ -2164,9 +2165,8 @@ def test_series_arguments_are_checked_before_any_request(
     assert note.endswith("Listed under the same name: 9U, DA (discontinued 198712).")
     assert after.meta.retrieved_at == COUNTRIES_FETCHED
     assert (after.meta.vintage, after.meta.published_at) == (None, None)
-    with pytest.raises(UnknownCode, match="'ZZ' is not a partner_code") as unknown:
-        task("ZZ", start_year=2026, start_month=6, end_year=2026, end_month=8)
-    assert unknown.value.closest == ()
+    with pytest.raises(InvalidRequestError, match="partner_code must be a two-character"):
+        task(1, start_year=2026, start_month=6, end_year=2026, end_month=8)
     with pytest.raises(UnknownCode, match=r"Did you mean IC \(Iceland\)"):
         task("ISL", start_year=2026, start_month=6, end_year=2026, end_month=8)
     with pytest.raises(InvalidRequestError, match="hs10_code must be 1 to 10 digits"):
@@ -2364,22 +2364,17 @@ def test_a_district_series_applies_both_filters_after_each_months_request(
 @pytest.mark.parametrize(
     "task", DISTRICT_SERIES_TASKS, ids=[t.__name__ for t in DISTRICT_SERIES_TASKS]
 )
-def test_a_district_series_refuses_an_unlisted_district_before_any_request(
+def test_a_district_series_refuses_a_district_that_is_no_integer_before_any_request(
     respx_mock: respx.MockRouter, task: Callable[..., Any]
 ) -> None:
-    """An id the packaged districts list lacks is refused as the month task refuses it, naming
-    the nearest listed ids; respx is active with no route mounted."""
+    """A text is no id of the list, whatever GATS's list holds by now, and is refused as the
+    month task refuses it; respx is active with no route mounted."""
     august: dict[str, Any] = {
         "start_year": 2026,
         "start_month": 8,
         "end_year": 2026,
         "end_month": 8,
     }
-    with pytest.raises(UnknownCode) as info:
-        task("IC", **august, customs_district_id=12)
-    assert info.value.param == "customs_district_id"
-    assert info.value.closest[0] == (11, "PHILADELPHIA, PA.")
-    assert "Nothing was sent." in info.value.message
     with pytest.raises(InvalidRequestError, match="customs_district_id must be an integer"):
         task("IC", **august, customs_district_id="10")
     assert respx_mock.calls.call_count == 0
@@ -3273,17 +3268,15 @@ def test_a_discontinued_code_is_accepted_on_the_un_side(
 def test_un_arguments_are_checked_before_any_request(respx_mock: respx.MockRouter) -> None:
     """respx is active with no routes mounted, so any upstream call would fail loudly."""
     for task in UN_TASKS:
-        with pytest.raises(UnknownCode, match="'ZZ' is not a reporter_code") as unknown:
-            task("ZZ", 2019)
-        assert unknown.value.closest == ()
-        assert 'e.g. "CH" (China), "MX" (Mexico)' in unknown.value.message
-        assert "GATS answers an unknown reporter code with an empty result" in (
-            unknown.value.message
-        )
-        with pytest.raises(UnknownCode, match=r"Did you mean IC \(Iceland\)"):
+        with pytest.raises(InvalidRequestError, match="reporter_code must be a two-character"):
+            task(1, 2019)
+        with pytest.raises(UnknownCode, match=r"Did you mean IC \(Iceland\)") as reporter:
             task("ISL", 2019)
-        with pytest.raises(UnknownCode, match="'ZZ' is not a partner_country_code") as partner:
-            task("IC", 2019, partner_country_code="ZZ")
+        assert "GATS answers an unknown reporter code with an empty result" in (
+            reporter.value.message
+        )
+        with pytest.raises(UnknownCode, match="'CHN' is not a partner_country_code") as partner:
+            task("IC", 2019, partner_country_code="CHN")
         assert "The UN Trade operations take no partner" in partner.value.message
         with pytest.raises(InvalidRequestError, match="four-digit year such as 2026, got 19"):
             task("IC", 19)
@@ -3292,16 +3285,10 @@ def test_un_arguments_are_checked_before_any_request(respx_mock: respx.MockRoute
         with pytest.raises(InvalidRequestError, match="hs6_code must be 1 to 6 digits") as seven:
             task("IC", 2019, hs6_code="0304441")
         assert not isinstance(seven.value, UnknownCode)
-        with pytest.raises(UnknownCode) as absent:
-            task("IC", 2019, hs6_code="020119")
-        assert absent.value.closest[0] == ("020110", "Bovine Carcass Fr/Ch")
-        assert absent.value.message.startswith(
-            "'020119' is not a hs6_code in the packaged HS6Commodities list"
-        )
     with pytest.raises(InvalidRequestError, match='product_type must be "X" \\(exports\\)'):
         tasks.get_un_release_dates("R")  # type: ignore[arg-type]
-    with pytest.raises(UnknownCode, match="'ZZ' is not a reporter_code"):
-        tasks.get_un_release_dates(ProductType.X, reporter_code="ZZ")
+    with pytest.raises(InvalidRequestError, match="reporter_code must be a two-character"):
+        tasks.get_un_release_dates(ProductType.X, reporter_code=1)  # type: ignore[arg-type]
     with pytest.raises(InvalidRequestError, match=r"^statistical_year must be a four-digit year"):
         tasks.get_un_release_dates(ProductType.M, statistical_year=19)
     assert respx_mock.calls.call_count == 0
@@ -3369,9 +3356,8 @@ def test_a_shared_iso_code_is_refused_with_the_listed_reporters_first(
     with pytest.raises(UnknownCode) as info:
         task(*arguments, **filters)
     assert info.value.param == param
-    assert list(info.value.closest[:2]) == first
     names = ", ".join(f"{code} ({name})" for code, name in first)
-    assert f"Did you mean {names}" in info.value.message
+    assert f"Did you mean {names}?" in info.value.message
     assert "Nothing was sent." not in info.value.message, "the release list was read"
     assert " release list (GATSData_GetUNTrade" in info.value.message
     assert "was read to rank the codes, and nothing else was sent." in info.value.message
@@ -3388,11 +3374,11 @@ def test_un_release_dates_rank_a_shared_iso_code_and_the_census_tasks_do_not(
     releases = replay_fixture(UN_EXPORT_RELEASES, "all")
     with pytest.raises(UnknownCode) as un:
         tasks.get_un_release_dates(ProductType.X, reporter_code="AUS")
-    assert un.value.closest[:2] == (("AS", "Australia"), ("A2", "Australia"))
+    assert "Did you mean AS (Australia), A2 (Australia)?" in un.value.message
     assert sent_urls(releases) == [UN_EXPORT_RELEASES_URL]
     with pytest.raises(UnknownCode) as census:
         tasks.get_census_exports("AUS", 2026, 8)
-    assert census.value.closest[:2] == (("A2", "Australia"), ("AS", "Australia"))
+    assert "Did you mean A2 (Australia), AS (Australia)?" in census.value.message
     with pytest.raises(UnknownCode, match=r"Did you mean IC \(Iceland\)"):
         tasks.get_un_imports("ISL", 2019)
     with pytest.raises(InvalidRequestError, match="four-digit year such as 2026, got 19"):
@@ -3416,8 +3402,7 @@ def test_a_shared_iso_code_is_refused_unranked_when_the_list_cannot_be_read(
         tasks.get_un_exports("AUS", 2019)
     assert type(info.value) is UnknownCode
     assert info.value.param == "reporter_code"
-    assert info.value.closest[:2] == (("A2", "Australia"), ("AS", "Australia"))
-    assert "Did you mean A2 (Australia), AS (Australia)" in info.value.message
+    assert "Did you mean A2 (Australia), AS (Australia)?" in info.value.message
     assert "Nothing was sent." not in info.value.message, "the release list was asked for"
     assert (
         "The UN Trade exports release list (GATSData_GetUNTradeExportDataReleaseInfo) was "
@@ -3659,6 +3644,7 @@ async def test_the_un_data_tools_name_both_filters_when_cut(
     assert "note" not in whole
     assert whole["meta"]["request"] == {"reporter_code": case[:2], "year": 2019, **narrow}
     assert sent_urls(data) == [url], "the filters are not sent upstream, the year cached"
+    replay_fixture(COUNTRY_LIST, "all")
     with pytest.raises(AssertionError, match="error: UnknownCode: 'ZZ' is not a reporter_code"):
         await mcp_call(server, tool, {**arguments, "reporter_code": "ZZ"})
     with pytest.raises(AssertionError, match="error: NotFoundError: GATS has no UN Trade"):
@@ -3722,6 +3708,7 @@ def test_the_un_tasks_over_http(replay_fixture: ReplayFixture) -> None:
     (row,) = response.json()["data"]
     assert (row["hs6_code"], row["value"]) == ("030444", 104692323.0)
     assert response.json()["meta"]["vintage"] == IC_2019_EXPORTS_RELEASED
+    replay_fixture(COUNTRY_LIST, "all")
     rejected = http.get("/usda-gats/get_un_exports", params={**params, "reporter_code": "ZZ"})
     assert rejected.status_code == 422
     assert rejected.json()["title"] == "UnknownCode"
@@ -3864,3 +3851,623 @@ async def test_an_async_answer_without_rows_names_what_the_call_asked_for(
     empty = await tasks.get_census_exports_async("BV", 2026, 8)
     assert empty.data == []
     assert empty.meta.names == {"partner_code": {"BV": "Bouvet Island"}}
+
+
+# a code that the packaged lists lack is looked up at GATS (conventions §5; sdk-core ADR-0074)
+
+NEWER_COUNTRY, NEWER_DISTRICT, NEWER_HS6 = "Q9", 62, "020140"
+"""The codes that ``newer_lists`` of ``conftest.py`` adds to GATS's lists, which the packaged
+lists lack."""
+NEWER: dict[str, tuple[object, str]] = {
+    "partner_code": (NEWER_COUNTRY, "Country Added Since"),
+    "customs_district_id": (NEWER_DISTRICT, "DISTRICT ADDED SINCE"),
+    "reporter_code": (NEWER_COUNTRY, "Country Added Since"),
+    "partner_country_code": (NEWER_COUNTRY, "Country Added Since"),
+    "hs6_code": (NEWER_HS6, "Code Added Since"),
+}
+"""Each argument that takes a code, with the newer code given for it and its name."""
+LACKING: dict[str, object] = {
+    "partner_code": "q9",
+    "customs_district_id": 63,
+    "reporter_code": "q9",
+    "partner_country_code": "q9",
+    "hs6_code": "020141",
+}
+"""A code for each argument that neither the packaged list nor ``newer_lists`` holds, the newer
+code the closest of GATS's own list."""
+LISTS = {
+    "partner_code": COUNTRY_LIST_URL,
+    "customs_district_id": DISTRICT_LIST_URL,
+    "reporter_code": COUNTRY_LIST_URL,
+    "partner_country_code": COUNTRY_LIST_URL,
+    "hs6_code": HS6_LIST_URL,
+}
+"""The list of GATS's own in which each argument's code is looked up."""
+LIST_NAMES = {
+    COUNTRY_LIST_URL: "countries",
+    DISTRICT_LIST_URL: "customsDistricts",
+    HS6_LIST_URL: "HS6Commodities",
+}
+_PARTNER, _DISTRICT = ("partner_code",), ("partner_code", "customs_district_id")
+_REPORTER = ("reporter_code", "partner_country_code", "hs6_code")
+CODED: dict[str, tuple[str, tuple[str, ...]]] = {
+    "get_census_exports": (EXPORT_RELEASES, _PARTNER),
+    "get_census_imports": (IMPORT_RELEASES, _PARTNER),
+    "get_census_reexports": (EXPORT_RELEASES, _PARTNER),
+    "get_census_export_series": (EXPORT_RELEASES, _PARTNER),
+    "get_census_import_series": (IMPORT_RELEASES, _PARTNER),
+    "get_census_reexport_series": (EXPORT_RELEASES, _PARTNER),
+    "get_customs_district_exports": (EXPORT_RELEASES, _DISTRICT),
+    "get_customs_district_imports": (IMPORT_RELEASES, _DISTRICT),
+    "get_customs_district_reexports": (EXPORT_RELEASES, _DISTRICT),
+    "get_customs_district_export_series": (EXPORT_RELEASES, _DISTRICT),
+    "get_customs_district_import_series": (IMPORT_RELEASES, _DISTRICT),
+    "get_customs_district_reexport_series": (EXPORT_RELEASES, _DISTRICT),
+    "get_un_exports": (UN_EXPORT_RELEASES, _REPORTER),
+    "get_un_imports": (UN_IMPORT_RELEASES, _REPORTER),
+    "get_un_reexports": (UN_EXPORT_RELEASES, _REPORTER),
+    "get_un_release_dates": (UN_EXPORT_RELEASES, ("reporter_code",)),
+}
+"""The sixteen tasks that look a code up, each with the release list that it reads and the
+arguments that take a code."""
+MOST = {
+    "get_census_exports": 3,
+    "get_census_imports": 3,
+    "get_census_reexports": 3,
+    "get_customs_district_exports": 4,
+    "get_customs_district_imports": 4,
+    "get_customs_district_reexports": 4,
+    "get_un_exports": 4,
+    "get_un_imports": 4,
+    "get_un_reexports": 4,
+    "get_un_release_dates": 2,
+}
+"""The most requests that one call of each task but a series sends, as its description states:
+one for each of GATS's own lists of its codes, the release list and the data."""
+MOST_OF_A_SERIES = {
+    name: (62, 26) if arguments == _PARTNER else (63, 27)
+    for name, (_, arguments) in CODED.items()
+    if name.endswith("_series")
+}
+"""The same of each series, in Python and over HTTP at 60 months and over MCP at 24."""
+EACH_CODE = [(name, argument) for name, (_, arguments) in CODED.items() for argument in arguments]
+EACH_ID = [f"{name}-{argument}" for name, argument in EACH_CODE]
+
+
+def _ask(name: str, **arguments: Any) -> Any:
+    """One call of the task ``name`` for Iceland, in August 2026 or in 2019, or for
+    ``arguments`` where they say otherwise."""
+    task = getattr(tasks, name)
+    if name == "get_un_release_dates":
+        return task(arguments.pop("product_type", ProductType.X), **arguments)
+    if name.startswith("get_un_"):
+        return task(arguments.pop("reporter_code", "IC"), arguments.pop("year", 2019), **arguments)
+    partner = arguments.pop("partner_code", "IC")
+    if name.endswith("_series"):
+        august = {"start_year": 2026, "start_month": 8, "end_year": 2026, "end_month": 8}
+        return task(partner, **{**august, **arguments})
+    return task(partner, arguments.pop("year", 2026), arguments.pop("month", 8), **arguments)
+
+
+def _mount_upstream(respx_mock: respx.MockRouter, name: str) -> tuple[respx.Route, respx.Route]:
+    """The release list of the task ``name`` at its own path and one route for its data.
+
+    NOT RECORDED: a UN Trade list is the recorded one with the newer country's 2019 added in
+    memory, so that a call for that reporter reaches the data (conventions §10, kind 4). The data
+    of every path are the recorded ``[]`` of Bouvet Island in August 2026, GATS's answer for
+    valid codes that it holds no records for (conventions §10, kind 3)."""
+    release_list = CODED[name][0]
+    recorded = load_fixture(FIXTURES / release_list / "all.json")
+    releases = json.loads(recorded.response.body)
+    if name.startswith("get_un_"):
+        releases = [{**releases[0], "reporterCode": NEWER_COUNTRY}, *releases]
+        assert releases[0]["statisticalYear"] == "2019"
+    listed = respx_mock.get(recorded.request.url).mock(
+        return_value=httpx.Response(200, json=releases)
+    )
+    empty = load_fixture(FIXTURES / EXPORTS / "no_data_valid_partner.json").response
+    data = respx_mock.get(path__regex=r"^/api/gats/\w+/(partner|reporter)Code/").mock(
+        return_value=httpx.Response(200, text=empty.body)
+    )
+    return listed, data
+
+
+def _newer(name: str) -> dict[str, Any]:
+    """Every code of the task ``name`` a newer one."""
+    return {argument: NEWER[argument][0] for argument in CODED[name][1]}
+
+
+@pytest.mark.parametrize("name", CODED)
+def test_each_task_admits_the_codes_that_gats_added(
+    newer_lists: respx.Route, respx_mock: respx.MockRouter, name: str
+) -> None:
+    """Each list that a newer code needs costs one request, before the release list and the
+    data, the reporter and the partner sharing one; the answer names each code by GATS's own
+    list. So a call sends the most that its description states, a series of one month that less
+    its other months (sdk-core ADR-0074, decisions 1 and 4;
+    https://github.com/xippios/sdk-usda-gats/issues/41)."""
+    releases, data = _mount_upstream(respx_mock, name)
+    result = _ask(name, **_newer(name))
+    lists = list(dict.fromkeys(LISTS[argument] for argument in CODED[name][1]))
+    sent = [str(call.request.url) for call in respx_mock.calls]
+    assert sent == [*lists, *sent_urls(releases), *sent_urls(data)], "in this order"
+    assert sent_urls(newer_lists) == lists
+    assert releases.call_count == 1
+    assert data.call_count == (0 if name == "get_un_release_dates" else 1)
+    assert len(sent) == (MOST[name] if name in MOST else MOST_OF_A_SERIES[name][0] - 59)
+    for argument, code in _newer(name).items():
+        assert result.meta.names[argument] == {str(code): NEWER[argument][1]}
+        assert result.meta.request[argument] == code
+    assert result.meta.notes == []
+
+
+@pytest.mark.parametrize(("name", "argument"), EACH_CODE, ids=EACH_ID)
+def test_a_newer_code_beside_packaged_ones_reads_its_own_list_once_a_day(
+    newer_lists: respx.Route, respx_mock: respx.MockRouter, name: str, argument: str
+) -> None:
+    """The other codes of the call are packaged and cost nothing. With the responses of the
+    client's cache dropped, a second call asks for the release list and the data again and for no
+    list of codes, which core keeps apart for a day (sdk-core ADR-0074, decision 1)."""
+    releases, data = _mount_upstream(respx_mock, name)
+    code, label = NEWER[argument]
+    for calls in (1, 2):
+        result = _ask(name, **{argument: code})
+        assert result.meta.names[argument] == {str(code): label}
+        assert sent_urls(newer_lists) == [LISTS[argument]], "its own list, once"
+        assert releases.call_count == calls
+        assert data.call_count == (0 if name == "get_un_release_dates" else calls)
+        client.config.cache.clear()  # type: ignore[union-attr]
+
+
+def test_a_newer_partner_and_a_newer_district_keep_and_name_their_records(
+    newer_lists: respx.Route, replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """The district is kept after the request as a packaged one is, and every code of the rows
+    has a name, so no note says that one has none.
+    NOT RECORDED: Iceland's recorded district exports with the partner's code and district 10's
+    id changed in memory to the newer ones (conventions §10, kind 4)."""
+    replay_fixture(EXPORT_RELEASES, "all")
+    ids = {10: NEWER_DISTRICT}
+    rows = [
+        {
+            **row,
+            "countryCode": NEWER_COUNTRY,
+            "customsDistrictId": ids.get(row["customsDistrictId"], row["customsDistrictId"]),  # type: ignore[call-overload]
+        }
+        for row in _recorded(DISTRICT_EXPORTS, "IC_2026_8")
+    ]
+    respx_mock.get(IC_DISTRICT_EXPORTS_URL.replace("/IC/", f"/{NEWER_COUNTRY}/")).mock(
+        return_value=httpx.Response(200, json=rows)
+    )
+    result = tasks.get_customs_district_exports(
+        NEWER_COUNTRY, 2026, 8, customs_district_id=NEWER_DISTRICT
+    )
+    assert len(result.data) == 16, "the records of district 10, New York"
+    assert {(r.country_code, r.customs_district_id) for r in result.data} == {
+        (NEWER_COUNTRY, NEWER_DISTRICT)
+    }
+    assert result.meta.names["partner_code"] == {NEWER_COUNTRY: "Country Added Since"}
+    assert result.meta.names["country_code"] == {NEWER_COUNTRY: "Country Added Since"}
+    assert result.meta.names["customs_district_id"] == {str(NEWER_DISTRICT): "DISTRICT ADDED SINCE"}
+    assert result.meta.notes == []
+    assert sent_urls(newer_lists) == [COUNTRY_LIST_URL, DISTRICT_LIST_URL]
+
+
+def test_a_newer_partner_and_a_newer_hs6_code_keep_and_name_their_records(
+    newer_lists: respx.Route, replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """The UN Trade filters keep the records of a newer partner and a newer six-digit code after
+    the one data request, and the answer names both.
+    NOT RECORDED: Iceland's recorded exports of 2019 with the codes of one record, codlet fillets
+    to the United States, changed in memory to the newer ones (conventions §10, kind 4)."""
+    replay_fixture(UN_EXPORT_RELEASES, "all")
+    codes = {"partnerCountryCode": NEWER_COUNTRY, "hS6Code": NEWER_HS6}
+    rows = [
+        {**row, **codes} if (row["partnerCountryCode"], row["hS6Code"]) == ("US", "030444") else row
+        for row in _recorded(UN_EXPORTS, "IC_2019")
+    ]
+    respx_mock.get(IC_UN_EXPORTS_URL).mock(return_value=httpx.Response(200, json=rows))
+    result = tasks.get_un_exports(
+        "IC", 2019, partner_country_code=NEWER_COUNTRY, hs6_code=NEWER_HS6
+    )
+    (record,) = result.data
+    assert (record.partner_country_code, record.hs6_code) == (NEWER_COUNTRY, NEWER_HS6)
+    assert record.value == Decimal("104692323.0")
+    assert result.meta.names["partner_country_code"] == {NEWER_COUNTRY: "Country Added Since"}
+    assert result.meta.names["hs6_code"] == {NEWER_HS6: "Code Added Since"}
+    assert result.meta.notes == []
+    assert sent_urls(newer_lists) == [COUNTRY_LIST_URL, HS6_LIST_URL]
+
+
+def test_a_newer_reporter_without_a_listed_year_is_the_empty_list_with_a_note(
+    newer_lists: respx.Route, replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """The UN Trade feed is frozen, so its recorded lists hold no year of a reporter that GATS
+    added since: 2019 is a year GATS holds no data for, and no data request goes out."""
+    replay_fixture(UN_EXPORT_RELEASES, "all")
+    result = tasks.get_un_exports(NEWER_COUNTRY, 2019)
+    assert result.data == []
+    (note,) = result.meta.notes
+    assert note.startswith("GATS holds no UN Trade exports for reporter Q9 in 2019: ")
+    assert note.endswith(READ)
+    assert result.meta.names == {"reporter_code": {NEWER_COUNTRY: "Country Added Since"}}
+    sent = [str(call.request.url) for call in respx_mock.calls]
+    assert sent == [*sent_urls(newer_lists), UN_EXPORT_RELEASES_URL]
+
+
+def test_an_hs6_prefix_is_looked_up_in_no_list(
+    newer_lists: respx.Route, respx_mock: respx.MockRouter
+) -> None:
+    """A prefix is digits and no code of a list, so one that no packaged code starts with selects
+    nothing and costs nothing."""
+    _mount_upstream(respx_mock, "get_un_exports")
+    assert tasks.get_un_exports("IC", 2019, hs6_code="99999").data == []
+    assert not newer_lists.calls
+
+
+REASONS = {
+    "partner_code": "GATS answers an unknown partner code with an empty result, the same as a "
+    "partner without trade, so the package refuses it.",
+    "customs_district_id": "The customs-district operations take no district; the task keeps this "
+    "district's records after the call, so an id that the list lacks would give an empty result, "
+    "and the package refuses it. list_customs_districts (over MCP, the tool "
+    "usda_gats_list_customs_districts) lists the packaged ids.",
+    "reporter_code": "GATS answers an unknown reporter code with an empty result, as it answers a "
+    "year without data, so the package refuses it.",
+    "partner_country_code": "The UN Trade operations take no partner: the task keeps this "
+    "partner's records after the call, so a code that the list lacks would give an empty result, "
+    "and the package refuses it.",
+    "hs6_code": "The UN Trade operations take no product: the task keeps the records whose HS6 "
+    "code starts with hs6_code after the call, and every HS6 code of the recorded UN Trade "
+    "answers is one of GATS's HS6 list, so a full code that the list lacks would give an empty "
+    "result, and the package refuses it. list_hs6_commodities (over MCP, the tool "
+    "usda_gats_list_hs6_commodities) lists the packaged codes.",
+}
+"""The end of the refusal of each argument's code, why the package refuses it."""
+
+
+@pytest.mark.parametrize(("name", "argument"), EACH_CODE, ids=EACH_ID)
+def test_a_code_that_gats_own_list_lacks_too_is_refused(
+    newer_lists: respx.Route, respx_mock: respx.MockRouter, name: str, argument: str
+) -> None:
+    """Refused after the one list, naming the day on which it was read and its closest codes, a
+    newer one first, before any request of the task. A second call sends nothing and says so, as
+    the list is kept a day (sdk-core ADR-0074, decisions 1 and 3; conventions §5)."""
+    with pytest.raises(UnknownCode) as first:
+        _ask(name, **{argument: LACKING[argument]})
+    assert (first.value.param, first.value.value) == (argument, LACKING[argument])
+    assert first.value.closest[0] == NEWER[argument]
+    fetched = first.value.fetched
+    assert isinstance(fetched, datetime)
+    assert abs(datetime.now(UTC) - fetched) < timedelta(minutes=1), (
+        "when the list was read, with room for a clock that is set back between the two"
+    )
+    listed = (
+        f"{LACKING[argument]!r} is not a {argument} in the {LIST_NAMES[LISTS[argument]]} list as "
+        f"upstream serves it (read {fetched:%Y-%m-%d}). "
+    )
+    message = str(first.value)
+    assert message.startswith(f"{listed}The list was read and nothing else was sent. Did you mean ")
+    assert message.endswith(f"? {REASONS[argument]}")
+    with pytest.raises(UnknownCode) as second:
+        _ask(name, **{argument: LACKING[argument]})
+    assert str(second.value).startswith(f"{listed}Nothing was sent. Did you mean ")
+    assert sent_urls(newer_lists) == [LISTS[argument]]
+    assert len(respx_mock.calls) == 1
+
+
+def test_an_unknown_partner_without_a_close_code_points_to_the_list_task(
+    replay_fixture: ReplayFixture,
+) -> None:
+    """The whole text of one refusal, by the code of GATS's recorded empty answer for an unknown
+    partner, ``ZZ``, to which no code of GATS's recorded list is close."""
+    replay_fixture(COUNTRY_LIST, "all")
+    with pytest.raises(UnknownCode) as refused:
+        tasks.get_census_exports("ZZ", 2026, 8)
+    assert refused.value.closest == ()
+    assert isinstance(refused.value.fetched, datetime)
+    assert str(refused.value) == (
+        "'ZZ' is not a partner_code in the countries list as upstream serves it (read "
+        f"{refused.value.fetched:%Y-%m-%d}). The list was read and nothing else was sent. GATS's "
+        "country codes are its own, two characters, as GATSData_GetCountries lists them, e.g. "
+        '"CH" (China), "MX" (Mexico); list_countries (over MCP, the tool '
+        "usda_gats_list_countries) lists the packaged ones and searches them by name, ISO or GENC "
+        f"code. {REASONS['partner_code']}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("call", "closest"),
+    [
+        (lambda: tasks.get_census_imports("ch", 2026, 8), [("CH", "China")]),
+        (
+            lambda: tasks.get_customs_district_exports("IC", 2026, 8, customs_district_id=12),
+            [(11, "PHILADELPHIA, PA."), (13, "BALTIMORE, MD."), (10, "NEW YORK, N.Y.")],
+        ),
+        (
+            lambda: tasks.get_un_exports("IC", 2019, hs6_code="020119"),
+            [
+                ("020110", "Bovine Carcass Fr/Ch"),
+                ("020120", "Bovine Bone In Fr/Ch"),
+                ("020130", "Bovine Boneless Fr/Ch"),
+            ],
+        ),
+    ],
+    ids=["another_case", "nearest_districts", "the_same_heading"],
+)
+@pytest.mark.usefixtures("newer_lists")
+def test_a_slip_leads_to_the_codes_close_to_it(
+    call: Callable[[], object], closest: list[tuple[object, str]]
+) -> None:
+    """Close codes come from GATS's own list, those that the packaged one holds among them."""
+    with pytest.raises(UnknownCode) as refused:
+        call()
+    assert list(refused.value.closest)[: len(closest)] == closest
+
+
+@pytest.mark.parametrize(
+    ("name", "first", "lacking", "said"),
+    [
+        (
+            "get_customs_district_exports",
+            "partner_code",
+            "customs_district_id",
+            "Upstream's countries and customsDistricts lists were read and nothing else was sent.",
+        ),
+        (
+            "get_customs_district_import_series",
+            "partner_code",
+            "customs_district_id",
+            "Upstream's countries and customsDistricts lists were read and nothing else was sent.",
+        ),
+        (
+            "get_un_imports",
+            "reporter_code",
+            "partner_country_code",
+            "The list was read and nothing else was sent.",
+        ),
+        (
+            "get_un_imports",
+            "partner_country_code",
+            "hs6_code",
+            "Upstream's countries and HS6Commodities lists were read and nothing else was sent.",
+        ),
+    ],
+)
+def test_a_code_that_gats_lacks_after_a_newer_one_says_every_list_that_was_read(
+    newer_lists: respx.Route,
+    respx_mock: respx.MockRouter,
+    name: str,
+    first: str,
+    lacking: str,
+    said: str,
+) -> None:
+    """The newer code is looked up first, so the refusal of the other names both lists, or the
+    one list that both codes are looked up in."""
+    with pytest.raises(UnknownCode) as refused:
+        _ask(name, **{first: NEWER[first][0], lacking: LACKING[lacking]})
+    assert refused.value.param == lacking
+    assert said in str(refused.value)
+    assert sent_urls(newer_lists) == list(dict.fromkeys([LISTS[first], LISTS[lacking]]))
+    assert len(respx_mock.calls) == newer_lists.call_count
+
+
+_NO_TEXT = "must be a two-character GATS country code as text"
+_BAD_PARTNER: dict[str, tuple[dict[str, object], str]] = {
+    "partner_type": ({"partner_code": 9}, f"partner_code {_NO_TEXT}"),
+    "partner_iso": ({"partner_code": "ISL"}, "Did you mean IC (Iceland)?"),
+}
+_BAD_MONTH: dict[str, tuple[dict[str, object], str]] = {
+    "year": ({"year": 26}, "year must be a four-digit year"),
+    "month": ({"month": 13}, "month must be a whole number from 1"),
+    "hs10_code": ({"hs10_code": "03.04"}, "hs10_code must be 1 to 10 digits"),
+}
+_BAD_RANGE: dict[str, tuple[dict[str, object], str]] = {
+    "start_year": ({"start_year": 26}, "year must be a four-digit year"),
+    "start_month": ({"start_month": 0}, "month must be a whole number from 1"),
+    "end_year": ({"end_year": 20260}, "year must be a four-digit year"),
+    "end_month": ({"end_month": 13}, "month must be a whole number from 1"),
+    "order": ({"end_month": 7}, "the range starts at 2026-08, after its end 2026-07"),
+    "span": ({"start_year": 2021}, "2021-08 to 2026-08 is 61 months"),
+    "hs10_code": ({"hs10_code": "03.04"}, "hs10_code must be 1 to 10 digits"),
+}
+_BAD_DISTRICT: dict[str, tuple[dict[str, object], str]] = {
+    "district_type": ({"customs_district_id": "62"}, "customs_district_id must be an integer"),
+    **_BAD_PARTNER,
+}
+_BAD_UN: dict[str, tuple[dict[str, object], str]] = {
+    "year": ({"year": 19}, "year must be a four-digit year"),
+    "reporter_type": ({"reporter_code": 9}, f"reporter_code {_NO_TEXT}"),
+    "reporter_iso": ({"reporter_code": "ISL"}, "Did you mean IC (Iceland)?"),
+    "partner_type": ({"partner_country_code": 9}, f"partner_country_code {_NO_TEXT}"),
+    "partner_iso": ({"partner_country_code": " chn "}, "Did you mean CH (China)?"),
+    "hs6_shape": ({"hs6_code": "0201401"}, "hs6_code must be 1 to 6 digits"),
+}
+_BAD_RELEASE_DATES: dict[str, tuple[dict[str, object], str]] = {
+    "product_type": ({"product_type": "Q"}, 'product_type must be "X" (exports)'),
+    "statistical_year": ({"statistical_year": 19}, "statistical_year must be a four-digit year"),
+}
+
+
+def _bad_arguments(name: str) -> dict[str, tuple[dict[str, object], str]]:
+    """Each argument of the task ``name`` that a check without a request refuses."""
+    if name == "get_un_release_dates":
+        return _BAD_RELEASE_DATES
+    if name.startswith("get_un_"):
+        return _BAD_UN
+    bad = _BAD_RANGE if name.endswith("_series") else _BAD_MONTH
+    return {**bad, **_BAD_DISTRICT} if "district" in name else bad
+
+
+BESIDE_A_NEWER_CODE = [
+    pytest.param(name, bad, words, id=f"{name}-{case}")
+    for name in CODED
+    for case, (bad, words) in _bad_arguments(name).items()
+]
+"""Each argument of each task that a check without a request refuses, beside newer codes."""
+
+
+@pytest.mark.usefixtures("newer_lists")
+@pytest.mark.parametrize(("name", "bad", "words"), BESIDE_A_NEWER_CODE)
+def test_a_bad_argument_beside_a_newer_code_sends_no_request(
+    respx_mock: respx.MockRouter, name: str, bad: dict[str, object], words: str
+) -> None:
+    """Every check that sends nothing comes before the first look-up, the other codes' type and
+    their ISO or GENC codes among them, so that its refusal still says truly that nothing was
+    sent (conventions §5; sdk-core ADR-0074)."""
+    with pytest.raises(InvalidRequestError, match=re.escape(words)) as refused:
+        _ask(name, **{**_newer(name), **bad})
+    assert "Nothing was sent." in str(refused.value)
+    assert not respx_mock.calls
+
+
+def test_a_shared_iso_code_beside_a_newer_code_reads_the_release_list_alone(
+    newer_lists: respx.Route, replay_fixture: ReplayFixture, respx_mock: respx.MockRouter
+) -> None:
+    """``AUS`` is refused once the release list ranked ``AS`` and ``A2``, before the newer
+    reporter is looked up, so its refusal says truly that nothing else was sent."""
+    replay_fixture(UN_EXPORT_RELEASES, "all")
+    with pytest.raises(UnknownCode) as refused:
+        tasks.get_un_exports(NEWER_COUNTRY, 2019, partner_country_code="AUS")
+    assert refused.value.param == "partner_country_code"
+    assert "was read to rank the codes, and nothing else was sent." in str(refused.value)
+    assert "Did you mean AS (Australia), A2 (Australia)?" in str(refused.value)
+    assert not newer_lists.calls
+    assert len(respx_mock.calls) == 1
+
+
+LOOKED_UP = {
+    "partner_code": "partner Q9 in GATS's own list of countries",
+    "customs_district_id": "customs district 62 in GATS's own list of customsDistricts",
+    "reporter_code": "reporter Q9 in GATS's own list of countries",
+    "partner_country_code": "partner Q9 in GATS's own list of countries",
+    "hs6_code": "HS6 code 020140 in GATS's own list of HS6Commodities",
+}
+"""What a task's own refusal says of a newer code of each argument."""
+LATER: dict[str, dict[str, object]] = {
+    name: {"year": 2020}
+    if name.startswith("get_un_")
+    else ({"end_month": 9} if name.endswith("_series") else {"month": 9})
+    for name in CODED
+    if name != "get_un_release_dates"
+}
+"""A month or a year after the latest of the release list of each task that refuses one."""
+
+
+@pytest.mark.parametrize("name", LATER)
+def test_a_period_not_released_names_the_list_in_which_a_newer_code_was_looked_up(
+    newer_lists: respx.Route, respx_mock: respx.MockRouter, name: str
+) -> None:
+    """The task's own refusal after a look-up names each newer code with GATS's own list, then
+    what it said before: that the release list was read and no data requested. Core tells no task
+    whether a look-up read the list or found it kept, so the second call, which finds it kept,
+    says the same (conventions §5)."""
+    _mount_upstream(respx_mock, name)
+    said = " and ".join(LOOKED_UP[argument] for argument in CODED[name][1])
+    for _ in range(2):
+        with pytest.raises(NotFoundError) as refused:
+            _ask(name, **_newer(name), **LATER[name])
+        assert f" The call looked up {said}. {READ} It was fetched at " in refused.value.message
+    assert len(respx_mock.calls) == len({LISTS[argument] for argument in CODED[name][1]}) + 1
+
+
+@pytest.mark.parametrize("name", LATER)
+def test_a_period_not_released_says_of_packaged_codes_what_it_said(
+    respx_mock: respx.MockRouter, name: str
+) -> None:
+    """Where the packaged lists hold every code no list was looked in, and the refusal's words
+    stay as they were."""
+    _mount_upstream(respx_mock, name)
+    packaged = {"partner_code": "IC", "customs_district_id": 10, "reporter_code": "IC"}
+    codes = {**packaged, "partner_country_code": "US", "hs6_code": "030444"}
+    with pytest.raises(NotFoundError) as refused:
+        _ask(name, **{argument: codes[argument] for argument in CODED[name][1]}, **LATER[name])
+    assert f". {READ} It was fetched at " in refused.value.message
+    assert "looked up" not in refused.value.message
+    assert len(respx_mock.calls) == 1
+
+
+@pytest.mark.parametrize("name", [name for name in CODED if CODED[name][1] == _DISTRICT])
+def test_a_leafs_month_with_a_newer_district_says_what_was_looked_up(
+    newer_lists: respx.Route, respx_mock: respx.MockRouter, name: str
+) -> None:
+    """``D1`` (Denmark) holds no trade after 198712, so the call asks for no data, yet GATS's
+    list was read for the district: the note says that in place of ``Nothing was sent.``
+    (conventions §5). With a packaged district it keeps its words."""
+    result = _ask(name, partner_code="D1", customs_district_id=NEWER_DISTRICT)
+    assert result.data == []
+    (note,) = result.meta.notes
+    assert note == D1_2026_08.replace(
+        "Nothing was sent.",
+        "The call looked up customs district 62 in GATS's own list of customsDistricts. No data "
+        "was requested.",
+    )
+    assert result.meta.retrieved_at == COUNTRIES_FETCHED
+    assert sent_urls(newer_lists) == [DISTRICT_LIST_URL]
+    packaged = _ask(name, partner_code="D1", customs_district_id=10)
+    assert packaged.meta.notes == [D1_2026_08]
+    assert len(respx_mock.calls) == 1
+
+
+@pytest.mark.anyio
+@pytest.mark.usefixtures("restore_series_ceiling", "newer_lists")
+@pytest.mark.parametrize("months", [60, 24])
+@pytest.mark.parametrize("name", MOST_OF_A_SERIES)
+async def test_the_longest_series_sends_the_most_that_its_description_states(
+    respx_mock: respx.MockRouter, name: str, months: int
+) -> None:
+    """Every code newer and every month of the ceiling asked for: one request a month, one for
+    the release list and one for each of GATS's own lists. The ceiling is the longest that
+    ``--series-months`` sets, which is Python's and HTTP's too, and the MCP server's default."""
+    _mount_upstream(respx_mock, name)
+    tasks.mcp_apply_options(argparse.Namespace(series_months=months))
+    first = {60: (2021, 9), 24: (2024, 9)}[months]
+    arguments = {"start_year": first[0], "start_month": first[1], "end_year": 2026, "end_month": 8}
+    await mcp_call(server, f"usda_gats_{name}", {**_newer(name), **arguments})
+    assert len(respx_mock.calls) == MOST_OF_A_SERIES[name][0 if months == 60 else 1]
+
+
+OWN_LISTS = {
+    _PARTNER: "GATS's own countries list for a code that the packaged one lacks",
+    _DISTRICT: "GATS's own countries and customs districts lists for a code that the packaged "
+    "ones lack",
+    _REPORTER: "GATS's own countries and HS6 lists for a code that the packaged ones lack",
+    ("reporter_code",): "GATS's own countries list for a code that the packaged one lacks",
+}
+"""The requests of a look-up as the description of a task names them, by the codes it takes."""
+
+
+@pytest.mark.parametrize("name", CODED)
+def test_each_description_states_the_look_up_and_the_most_that_one_call_sends(name: str) -> None:
+    """Conventions §8 and sdk-core ADR-0061, decision 8: the requests of one call with core's
+    attempts, one more for each of GATS's own lists, which the tests of the admitted codes and of
+    the longest series send. The family check holds each text under 1,000 characters."""
+    from xippios.core.mcp.server import _description
+
+    description = " ".join(_description(getattr(tasks, name)).split())
+    attempts = client.config.retry.max_attempts
+    if name in MOST:
+        bound = f"At most {MOST[name]} requests, {MOST[name] * attempts} attempts with retries"
+    else:
+        python, mcp = MOST_OF_A_SERIES[name]
+        bound = (
+            f"At most {python} requests, {python * attempts} attempts with retries, in Python and "
+            f"over HTTP, and {mcp} in {mcp * attempts} on the MCP server at its default ceiling "
+            "of 24 months"
+        )
+    assert f"{bound}: {OWN_LISTS[CODED[name][1]]}, " in description
+    assert len(description) < 1000
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(("name", "argument"), EACH_CODE, ids=EACH_ID)
+async def test_each_line_of_a_code_states_its_look_up(name: str, argument: str) -> None:
+    """Conventions §5 and §8: an agent reads at the argument what a code that the packaged list
+    lacks costs, how long GATS's list is kept and that a code which it lacks too is refused."""
+    tools = {listed.name: listed for listed in await server.list_tools()}
+    line = tools[f"usda_gats_{name}"].input_schema["properties"][argument]["description"]
+    close = "nearest ids" if argument == "customs_district_id" else "closest codes"
+    assert (
+        "that the packaged list lacks costs one request for GATS's own list, kept a day, and is "
+        f"refused, naming the {close}, where that list lacks it too"
+    ) in " ".join(line.split())

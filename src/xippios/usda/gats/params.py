@@ -1,36 +1,43 @@
 """Packaged GATS reference lists and the argument checks of the data tasks (conventions §3).
 
 Five of the lists GATS publishes, regions, countries, HS6 commodities, units of measure
-and customs districts, ship inside the package under ``reference/`` so that lookups and
-argument checks need no network call; GATS answers an unknown partner code with an empty
-list, so core's ``UnknownCode`` refuses one the list lacks (``errors``).
-``scripts/refresh_reference.py`` writes the files through the ``api/`` wrappers with
+and customs districts, ship inside the package under ``reference/``, so that listing them and
+checking a code that they hold need no network call. GATS answers an unknown partner code with
+an empty list, so a code that GATS does not list is refused with core's ``UnknownCode``
+(``errors``). ``scripts/refresh_reference.py`` writes the files through the ``api/`` wrappers with
 ``PackagedList.write``, never by hand, and regenerates ``UnitOfMeasureId`` in
 ``enums.py``; ``PackagedList.load(PACKAGE, name)`` reads one, and ``reference/README.md``
 carries their provenance. Each file keeps upstream's records verbatim, under upstream's
 field names. The HS10 list is not packaged: ``tasks.list_commodities`` fetches it live.
 
-The checks built on them: a country code against ``countries`` (``validate_country_code``,
-named by its parameter: ``validate_partner_code`` for the Census partner,
-``validate_reporter_code`` for the UN Trade reporter; a refusal of an ISO or GENC code
-several listed codes share, ``shared_three_letter_code``, can be ranked by a UN Trade
-release list's reporters), a Census partner with its year and month
-(``validate_partner_month``), whose month after the ``discontinuedOn`` of a code that is no
-other code's parent is a period without data, answered with ``leaf_note``
-(``leaf_last_month``), a customs district id against ``customsDistricts``
-(``validate_customs_district_id``) and a full HS6 code against ``HS6Commodities``
-(``validate_hs6_code``). The UN Trade tasks check membership only: their data keeps codes
-the countries list marks discontinued in 1987, such as ``DA`` (Denmark), for 2019. The other
-checks need no list: a four-digit year, a month from 1 to 12, an HS10 code or prefix of 1 to
-10 digits, an HS6 prefix of 1 to 5, for the ``list_hs6_commodities`` filter an HS6 code or
-prefix of 1 to 6 (``validate_hs6_prefix``), for the Census release lists' filter one year
-or one month as text (``validate_statistical_year_month``) and for their ``since`` a time
-without a zone, the reader that core's ``newer_than`` is handed (``validate_since``). All of
-them run before any call.
+A code that its packaged list lacks may be one that GATS added since, so the data tasks look a
+country, a customs district and a six-digit HS6 code up in GATS's own list, by core's
+``look_up``, which ``tasks`` awaits, since ``models`` imports this module and every wrapper
+``models`` (conventions §5; sdk-core ADR-0074). This module holds what sends nothing. What is no
+code of GATS's own whatever its list holds by now, a value of another type and an ISO or GENC
+code, is refused without a request: ``validate_country_code``, which checks a country code
+against the packaged ``countries``, and ``validate_customs_district_id``, which checks a
+district against the packaged ``customsDistricts``, refuse it, and the tasks leave their refusal
+of any other code to the look-up. ``list_countries``, which sends nothing, refuses by
+``validate_country_code`` alone. An ISO or GENC code several listed codes share,
+``shared_three_letter_code``, is named with the reporters of a UN Trade release list first.
+``closest_hs6_codes`` ranks the codes that the refusal of a six-digit HS6 code names.
+
+A Census month after the ``discontinuedOn`` of a code that is no other code's parent is a period
+without data, answered with ``leaf_note`` (``leaf_last_month``); a code that GATS added since
+has no packaged record, so it has no last month. The UN Trade tasks check membership only:
+their data keeps codes the countries list marks discontinued in 1987, such as ``DA`` (Denmark),
+for 2019. The other checks need no list: a four-digit year, a month from 1 to 12, an HS10 code
+or prefix of 1 to 10 digits, an HS6 code or prefix of 1 to 6 (``validate_hs6_prefix``), for the
+Census release lists' filter one year or one month as text
+(``validate_statistical_year_month``) and for their ``since`` a time without a zone, the reader
+that core's ``newer_than`` is handed (``validate_since``). All of them run before any call, the
+look-ups among them.
 
 Refresh policy: ``/refresh-reference-data`` runs as a PR of its own before the release
-PR, never inside it (conventions §12), and whenever a validation failure names a code the
-package lacks.
+PR, never inside it (conventions §12), and whenever the nightly comparison with GATS's lists
+names a code that a packaged list lacks: until then a newer code costs each process one request
+for its list a day, and the ``list_*`` tasks do not show it.
 """
 
 import functools
@@ -39,37 +46,35 @@ from collections.abc import Collection, Mapping, Sequence
 from datetime import datetime
 from typing import Any
 
-from xippios.core import InvalidRequestError, PackagedCodes, PackagedList, closest
+from xippios.core import InvalidRequestError, PackagedCodes, PackagedList
 
 from xippios.usda.gats._client import SOURCE
 from xippios.usda.gats.errors import (
     COUNTRIES_TASK,
+    DISTRICT_REASON,
     DISTRICTS_TASK,
-    HS6_REASON,
     HS6_TASK,
     PARTNER_REASON,
-    REPORTER_REASON,
 )
 
 __all__ = [
     "COUNTRIES",
+    "COUNTRY_CODES",
     "DISTRICTS",
     "HS6_CODES",
     "PACKAGED_LISTS",
     "REGIONS",
     "UNITS",
+    "closest_hs6_codes",
     "leaf_last_month",
     "leaf_note",
     "shared_three_letter_code",
+    "three_letter_codes",
     "validate_country_code",
     "validate_customs_district_id",
-    "validate_hs6_code",
     "validate_hs6_prefix",
     "validate_hs10_code",
     "validate_month",
-    "validate_partner_code",
-    "validate_partner_month",
-    "validate_reporter_code",
     "validate_since",
     "validate_statistical_year_month",
     "validate_year",
@@ -96,8 +101,8 @@ which core's frame checks before a refresh. The HS10 list (``commodities``) is n
 COUNTRIES: PackagedCodes = PackagedList.load(PACKAGE, "countries").codes(
     "countryCode", "countryName", source=SOURCE
 )
-"""The packaged countries list, declared once: the check of a country code and the names of
-every country code an answer carries (sdk-core ADR-0045, ADR-0067)."""
+"""The packaged countries list, declared once: the check and the look-up of a country code and
+the names of every country code an answer carries (sdk-core ADR-0045, ADR-0067, ADR-0074)."""
 
 REGIONS: PackagedCodes = PackagedList.load(PACKAGE, "regions").codes(
     "regionCode", "regionName", source=SOURCE
@@ -107,7 +112,7 @@ REGIONS: PackagedCodes = PackagedList.load(PACKAGE, "regions").codes(
 HS6_CODES: PackagedCodes = PackagedList.load(PACKAGE, "HS6Commodities").codes(
     "hS6Code", "commodityName", source=SOURCE
 )
-"""The packaged HS6 list: the check of a full ``hs6_code`` and the names of the HS6 codes."""
+"""The packaged HS6 list: the look-up of a full ``hs6_code`` and the names of the HS6 codes."""
 
 UNITS: PackagedCodes = PackagedList.load(PACKAGE, "unitsOfMeasure").codes(
     "unitOfMeasureId", "unitOfMeasureName", source=SOURCE
@@ -117,13 +122,22 @@ UNITS: PackagedCodes = PackagedList.load(PACKAGE, "unitsOfMeasure").codes(
 DISTRICTS: PackagedCodes = PackagedList.load(PACKAGE, "customsDistricts").codes(
     "customsDistrictId", "customsDistrictName", source=SOURCE
 )
-"""The packaged customs districts list: the check of ``customs_district_id`` and its names."""
+"""The packaged customs districts list: the check and the look-up of ``customs_district_id`` and
+its names."""
 
 PARTNER_EXAMPLES = '"CH" (China), "MX" (Mexico)'
 """Two partner codes from the packaged list, for messages that name no close code."""
 
+COUNTRY_CODES = (
+    "GATS's country codes are its own, two characters, as GATSData_GetCountries lists them, e.g. "
+    f"{PARTNER_EXAMPLES}; {COUNTRIES_TASK} lists the packaged ones and searches them by name, ISO "
+    "or GENC code."
+)
+"""What the refusal of a country code says where no code is close, core's ``otherwise``."""
+
 _HS10 = re.compile(r"[0-9]{1,10}")
 _HS6 = re.compile(r"[0-9]{1,6}")
+_HS6_FULL = re.compile(r"[0-9]{6}")
 _THREE = re.compile(r"[A-Z0-9]{3}")
 _YEAR_MONTH = re.compile(r"[1-9][0-9]{3}(?:0[1-9]|1[0-2])?")
 
@@ -176,54 +190,58 @@ def _parent_codes() -> frozenset[str]:
     return frozenset(parents)
 
 
+def three_letter_codes(value: object) -> tuple[str, ...]:
+    """The country codes that an ISO or GENC code leads to, current codes first.
+
+    300 three-letter codes of the packaged ``countries`` list (``_three_letter_codes``), none of
+    them a country code of GATS's own, which has two characters. ``value`` is read as core reads
+    a value of its ``hints``, stripped and without case (sdk-core ADR-0045, decision 3).
+
+    Args:
+        value: What was given as a country code, e.g. ``"CHN"`` (``("CH",)``), ``"aus"``
+            (``("A2", "AS")``), ``"AS"`` (``()``: a listed code), ``2`` (``()``: no text).
+    """
+    if not isinstance(value, str):
+        return ()
+    return tuple(_three_letter_codes().get(value.strip().upper(), ()))
+
+
 def shared_three_letter_code(value: object) -> bool:
-    """Whether ``value`` is no listed country code but an ISO or GENC code several share.
+    """Whether ``value`` is an ISO or GENC code that several listed country codes share.
 
     23 three-letter codes of the packaged ``countries`` list lead to two or three country
-    codes (``_three_letter_codes``): ``"AUS"`` to ``A2`` and ``AS``, both Australia,
+    codes (``three_letter_codes``): ``"AUS"`` to ``A2`` and ``AS``, both Australia,
     ``"FRA"`` to ``F1`` and ``FR``, both France, ``"DEU"`` to ``GM`` and ``GE``. A refusal
     of such a value names them all, current codes first; which of them a UN Trade answer
     uses only a release list shows (``validate_country_code``'s ``reporters``).
 
     Args:
         value: What was given as a country code, e.g. ``"AUS"`` (``True``), ``"aus"``
-            (``True``, read in capitals), ``"ISL"`` (``False``: only ``IC``), ``"AS"``
-            (``False``: a listed code), ``2`` (``False``: no text).
-
-    Returns:
-        ``True`` when ``value`` is text the list lacks and, in capitals, the
-        ``isO3Code`` or ``gencCode`` of two or more listed codes.
+            (``True``), ``"ISL"`` (``False``: only ``IC``), ``"AS"`` (``False``: a listed
+            code), ``2`` (``False``: no text).
     """
-    if not isinstance(value, str):
-        return False
-    return value not in _countries() and len(_three_letter_codes().get(value.upper(), [])) > 1
+    return len(three_letter_codes(value)) > 1
 
 
-def _closest(
-    value: str,
-    codes: Mapping[str, str],
-    three_letter: dict[str, list[str]] | None = None,
-    reporters: Collection[str] | None = None,
-) -> list[tuple[str, str]]:
-    """Up to three known codes close to ``value``: a three-letter code, then core's ``closest``.
+def _three_letter_hints(code: str, reporters: Collection[str] | None) -> dict[str, str]:
+    """Core's ``hints`` for ``code``: what it says of an ISO or GENC code, else none.
 
-    GATS's ISO and GENC codes in front of core's two passes, by code and then by name
-    (``xippios.core.closest``): an agent may pass ``"CHN"`` (``isO3Code`` and
-    ``gencCode``) for ``"CH"``, ``"ch"`` for ``"CH"`` or ``"China"`` for ``"CH"``; each
-    leads to the code. An exact three-letter match comes first, so ``"CHN"`` names ``CH``
-    (China) before ``CN`` (Comoros), which difflib finds close by its letters.
-    Two-character codes are close only when they differ in case, so a code that shares one
-    character with a known one (``"ZZ"``) gets none. The three-letter pass is this
-    package's own strategy in front of core's (sdk-core ADR-0041, decision 8).
-    ``reporters`` reorders the three-letter matches only: the codes it holds first, the
-    others after, each group in the order it had (``"AUS"`` names ``AS`` before ``A2`` for
-    a UN Trade release list's reporters, ``A2`` first without them).
+    An agent may pass ``"CHN"`` for ``"CH"``. That is no code of GATS's own whatever its list
+    holds by now, so ``UnknownCode`` explains it in place of the closest codes and no list is
+    looked in (sdk-core ADR-0045, decision 3; ADR-0074). ``reporters`` reorders the codes: those
+    it holds first, the others after, each group in the order it had (``"AUS"`` names ``AS``
+    before ``A2`` for a UN Trade release list's reporters, ``A2`` first without them).
     """
-    matches = list((three_letter or {}).get(value.upper(), []))
+    codes = list(three_letter_codes(code))
+    if not codes:
+        return {}
     if reporters is not None:
-        matches.sort(key=lambda code: code not in reporters)
-    matches += [code for code, _ in closest(value, codes) if code not in matches]
-    return [(code, codes[code]) for code in matches[:3]]
+        codes.sort(key=lambda listed: listed not in reporters)
+    named = ", ".join(f"{listed} ({_countries()[listed]['countryName']})" for listed in codes)
+    return {
+        code: "It is an ISO or GENC code, and GATS's country codes are its own. Did you mean "
+        f"{named}?"
+    }
 
 
 def validate_country_code(
@@ -235,13 +253,30 @@ def validate_country_code(
 ) -> str:
     """Check a country code against the packaged ``countries`` list; messages name ``param``.
 
-    The membership check of every code a task takes from that list: the Census
-    ``partner_code`` (``validate_partner_code``), the UN Trade ``reporter_code``
-    (``validate_reporter_code``), the UN Trade ``partner_country_code`` filter and the
-    ``country_parent_code`` filter of ``list_countries``. Every listed code passes, the 26
-    with a ``discontinuedOn`` month included; only the Census tasks read that month too, for
-    the 7 of them that are no other code's parent, and answer a month after it with the empty
-    list (``leaf_last_month``).
+    The check of every code a task takes from that list, which sends nothing: the Census
+    ``partner_code``, the UN Trade ``reporter_code``, the UN Trade ``partner_country_code``
+    filter and the ``country_parent_code`` filter of ``list_countries``. That filter's refusal is
+    its own; the data tasks raise this one for a value that is no text or an ISO or GENC code
+    alone, and look any other code that the packaged list lacks up in GATS's own list
+    (``tasks._check_country``).
+
+    Every listed code passes, the 26 with a ``discontinuedOn`` month included. Only the Census
+    tasks read that month too, for the 7 of them that are no other code's parent, and answer a
+    month after it with the empty list (``leaf_last_month``); the UN Trade data keeps codes the
+    countries list marks discontinued long before (``AS``, Australia, ``"198712"``, reports
+    exports to 2016 and imports to 2018) and never their same-name successors (``A2``), and that
+    rule would answer nothing for some of those the data uses (``DA``, Denmark, ``"198712"``,
+    reports exports and imports to 2017).
+
+    A parent code, one another record names as its ``countryParentCode`` (``list_countries``
+    shows it), answers a Census task under its own code, as recorded for 2026-08: ``Y1``
+    (Leeward-Windward Islands) answers the exports, holding every HS10 code of ``AC`` (Antigua
+    and Barbuda), one of its nine islands, at no lower a value, and the imports, the re-exports
+    and the customs-district imports (``Y1_2026_8.json`` of each flow, ``AC_2026_8.json``); no
+    recording shows whether its records are the sum of its children's. The two-digit codes of
+    region ``R99``, ``01`` (Caribbean,nes) to ``18`` (ASEAN), are nobody's parent and pass as
+    well; ``01``, ``05``, ``13``, ``16`` and ``18`` answered the exports of 2026-08 with ``[]``
+    as recorded, and an empty answer means no data, as for any listed partner without trade.
 
     Args:
         code: Two characters, as ``GATSData_GetCountries`` lists them, e.g. ``"CH"``
@@ -263,11 +298,10 @@ def validate_country_code(
 
     Raises:
         InvalidRequestError: When the code is not text.
-        UnknownCode: When the list lacks the code, naming up to three close codes with
-            their upstream names (an ISO or GENC code such as ``"CHN"`` leads to its
-            country code first, a reporter of ``reporters`` before another code, then a
-            current code before a discontinued one), or two examples and
-            ``list_countries`` when none is close.
+        UnknownCode: When the list lacks the code: for an ISO or GENC code such as ``"CHN"``
+            naming its country codes, a reporter of ``reporters`` before another code, then a
+            current code before a discontinued one; else naming up to three close codes with
+            their upstream names, or two examples and ``list_countries`` when none is close.
     """
     if not isinstance(code, str):
         raise InvalidRequestError(
@@ -278,118 +312,10 @@ def validate_country_code(
     return COUNTRIES.check(
         param,
         code,
-        closest=lambda value, codes: _closest(str(value), codes, _three_letter_codes(), reporters),
-        otherwise=(
-            "GATS's country codes are its own, two characters, as GATSData_GetCountries "
-            f"lists them, e.g. {PARTNER_EXAMPLES}; {COUNTRIES_TASK} lists every one and "
-            "searches them by name, ISO or GENC code."
-        ),
+        hints=_three_letter_hints(code, reporters),
+        otherwise=COUNTRY_CODES,
         reason=reason,
     )
-
-
-def validate_partner_code(partner_code: str) -> str:
-    """Check a Census partner code against the packaged ``countries`` list.
-
-    GATS answers an unknown code with HTTP 200 and ``[]``, the same as a listed partner
-    without trade (``unknown_partner.json``, ``no_data_valid_partner.json``), so the
-    check runs before any upstream call. Every listed code passes here, the 26 with a
-    ``discontinuedOn`` month included; the tasks answer a month after it of the 7 that are
-    no other code's parent with the empty list (``leaf_last_month``). A parent code, one
-    another record names as its ``countryParentCode`` (``list_countries`` shows it),
-    answers under its own code, as recorded for 2026-08: ``Y1`` (Leeward-Windward Islands)
-    answers the exports, holding every HS10 code of ``AC`` (Antigua and Barbuda), one of its
-    nine islands, at no lower a value, and the imports, the re-exports and the
-    customs-district imports (``Y1_2026_8.json`` of each flow, ``AC_2026_8.json``); no
-    recording shows whether its records are the sum of its children's. The two-digit codes
-    of region ``R99``, ``01`` (Caribbean,nes) to ``18`` (ASEAN), are nobody's parent and
-    pass as well; ``01``, ``05``, ``13``, ``16`` and ``18`` answered the exports of 2026-08
-    with ``[]`` as recorded, and an empty answer means no data, as for any listed partner
-    without trade.
-    ``validate_country_code`` with ``"partner_code"`` and ``errors.PARTNER_REASON``.
-
-    Args:
-        partner_code: Two characters, as ``GATSData_GetCountries`` lists them, e.g.
-            ``"CH"`` (China), ``"MX"`` (Mexico), ``"01"`` (Caribbean,nes).
-
-    Returns:
-        The code, unchanged.
-
-    Raises:
-        InvalidRequestError: When the code is not text.
-        UnknownCode: When the list lacks the code, naming up to three close codes with
-            their upstream names (an ISO or GENC code such as ``"CHN"`` leads to its
-            partner code first), or two examples and ``list_countries`` when none is
-            close.
-    """
-    return validate_country_code(partner_code, "partner_code", reason=PARTNER_REASON)
-
-
-def validate_reporter_code(reporter_code: str, *, reporters: Collection[str] | None = None) -> str:
-    """Check a UN Trade reporter code against the packaged ``countries`` list, membership only.
-
-    GATS answers an unknown reporter with HTTP 200 and ``[]``
-    (``tests/fixtures/get_un_trade_exports/unknown_reporter.json``, ``ZZ``, 2019),
-    as it answers a year without data, so the check runs before any upstream call. Every
-    reporter of the recorded UN Trade release lists is a listed code. No
-    ``discontinuedOn`` check: the UN Trade data keeps codes the countries list marks
-    discontinued long before (``AS``, Australia, ``"198712"``, reports exports to 2016
-    and imports to 2018) and never their same-name successors (``A2``), and the Census
-    rule, which refuses a discontinued code that is no other code's parent after its
-    month, would refuse some of those the data uses (``DA``, Denmark, ``"198712"``,
-    reports exports and imports to 2017). ``validate_country_code`` with
-    ``"reporter_code"`` and ``errors.REPORTER_REASON``.
-
-    Args:
-        reporter_code: Two characters, as ``GATSData_GetCountries`` lists them, e.g.
-            ``"IC"`` (Iceland), ``"TP"`` (Sao Tome and Principe), ``"MC"`` (Macau),
-            ``"AS"`` (Australia).
-        reporters: The reporters of the UN Trade release list the task reads, e.g.
-            ``{"AS", "F1", "IC"}``, to rank the codes an ISO or GENC code leads to
-            (``"AUS"`` names ``AS`` before ``A2``); ``None`` (the default) for the
-            countries list's order.
-
-    Returns:
-        The code, unchanged.
-
-    Raises:
-        InvalidRequestError: When the code is not text.
-        UnknownCode: When the list lacks the code, naming up to three close codes with
-            their upstream names (``"ISL"`` leads to ``IC``), or two examples and
-            ``list_countries`` when none is close.
-    """
-    return validate_country_code(
-        reporter_code, "reporter_code", reason=REPORTER_REASON, reporters=reporters
-    )
-
-
-def validate_partner_month(partner_code: str, year: int, month: int) -> str:
-    """Check a Census partner code, a year and a month, every one before any call.
-
-    Runs ``validate_partner_code``, ``validate_year`` and ``validate_month``. A code that
-    GATS discontinued passes for every month: a leaf's month after its last is no error but
-    a period without data, which the tasks answer with the empty list and ``leaf_note``,
-    sending no request (``leaf_last_month``).
-
-    Args:
-        partner_code: GATS's two-character code, e.g. ``"GE"`` (Germany, Federal Republic
-            (Former), a leaf discontinued 199009), ``"D1"`` (Denmark, a leaf discontinued
-            198712), ``"SZ"`` (Switzerland, a parent, discontinued 198712), ``"CH"``
-            (China, current).
-        year: The calendar year, four digits, e.g. ``2026``, ``1987``.
-        month: The calendar month from 1 to 12, e.g. ``8``.
-
-    Returns:
-        The code, unchanged.
-
-    Raises:
-        UnknownCode: When the list lacks the code (``validate_partner_code``).
-        InvalidRequestError: When the year or the month is not valid.
-    """
-    validate_partner_code(partner_code)
-    validate_year(year)
-    validate_month(month)
-    return partner_code
 
 
 def leaf_last_month(partner_code: str) -> str | None:
@@ -419,21 +345,26 @@ def leaf_last_month(partner_code: str) -> str | None:
 
     Args:
         partner_code: A listed code, e.g. ``"D1"`` (``"198712"``), ``"SZ"`` (``None``, a
-            parent), ``"CH"`` (``None``, current).
+            parent), ``"CH"`` (``None``, current), or one of GATS's own list that the packaged
+            one lacks (``None``: it has no packaged record to read).
     """
-    record = _countries()[partner_code]
+    record = _countries().get(partner_code)
+    if record is None:
+        return None
     ended = record["discontinuedOn"]
     if not ended or partner_code in _parent_codes():
         return None
     return str(ended)
 
 
-def leaf_note(partner_code: str, months: Sequence[tuple[int, int]], *, whole: bool) -> str:
+def leaf_note(
+    partner_code: str, months: Sequence[tuple[int, int]], *, whole: bool, looked_up: str = ""
+) -> str:
     """The note on a leaf's months after its last, in every word of the refusal it replaced.
 
     A Census task refused a leaf's month after its ``discontinuedOn`` until the
     maintainer's decision of 2026-11-26 made it a period without data: the task answers the
-    empty list and sends no request for it, and this note keeps every word of that refusal,
+    empty list and requests no data for it, and this note keeps every word of that refusal,
     the code's month in GATS's countries list, its own parent where it has one (``GM``,
     Germany, for ``GC`` and ``GE``; ``YM``, Yemen, for ``YE`` and ``YS``) and the listed
     codes of the same ``countryName``, but for what the task answers.
@@ -442,8 +373,12 @@ def leaf_note(partner_code: str, months: Sequence[tuple[int, int]], *, whole: bo
         partner_code: A leaf, e.g. ``"D1"`` (Denmark, 198712).
         months: ``(year, month)`` of the months after its last that the call asked for, in
             order and one run, e.g. ``[(2026, 8)]`` or ``[(1988, 1), (1988, 2)]``.
-        whole: Whether they are every month of the call, so that nothing was sent; else a
+        whole: Whether they are every month of the call, so that no data was requested; else a
             series that requested its other months and not these.
+        looked_up: For ``whole``, what the call says of a look-up before this note, e.g.
+            ``"The call looked up customs district 62 in GATS's own list of customsDistricts.
+            "`` (``tasks._looked_up``); an empty text where the packaged lists hold every code of
+            the call, which then sent nothing.
     """
     record = _countries()[partner_code]
     name = record["countryName"]
@@ -471,7 +406,7 @@ def leaf_note(partner_code: str, months: Sequence[tuple[int, int]], *, whole: bo
     asked = named[0] if len(named) == 1 else f"{named[0]} to {named[-1]}"
     if whole:
         answer = "answers the empty list" if len(named) == 1 else "answer the empty list"
-        answer += ". Nothing was sent."
+        answer += f". {looked_up}No data was requested." if looked_up else ". Nothing was sent."
     else:
         answer = (
             "adds no rows and was not requested."
@@ -490,8 +425,9 @@ def validate_customs_district_id(customs_district_id: int) -> int:
     """Check a customs district id against the packaged ``customsDistricts`` list.
 
     The customs-district operations take no district: a task keeps the records of one
-    after the call, so an id the list lacks would select nothing. The check runs before
-    any upstream call.
+    after the call, so an id the list lacks would select nothing. The check sends nothing. A
+    task raises its refusal of a value that is no integer alone, before any request, and looks
+    an id that the packaged list lacks up in GATS's own list (``tasks._look_up_district``).
 
     Args:
         customs_district_id: An integer, as ``GATSData_GetCustomsDistricts`` lists it,
@@ -516,9 +452,7 @@ def validate_customs_district_id(customs_district_id: int) -> int:
     return DISTRICTS.check(
         "customs_district_id",
         customs_district_id,
-        reason="The customs-district operations take no district; the task keeps this "
-        "district's records after the call, so an id the packaged list lacks would give an "
-        f"empty result, and the package refuses it. {DISTRICTS_TASK} lists the ids.",
+        reason=DISTRICT_REASON,
     )
 
 
@@ -693,20 +627,31 @@ def validate_hs10_code(hs10_code: str) -> str:
     return hs10_code
 
 
-def _sharing_digits(value: str, codes: Mapping[str, str]) -> list[tuple[str, str]]:
-    """Up to three listed codes sharing the most leading digits with ``value``, nearest first.
+def closest_hs6_codes(value: object, codes: Mapping[Any, str]) -> list[tuple[Any, str]]:
+    """Up to three HS6 codes sharing the most leading digits with ``value``, nearest first.
 
     HS codes nest by their leading digits, chapter, heading and subheading, so a listed
     code of the same heading is closer than one that matches more digits elsewhere:
     ``"020119"`` names ``020110``, ``020120`` and ``020130``, the codes of heading 0201.
     Within the same shared length the numerically nearest come first, the lower on a tie.
+    Core's ``look_up`` asks it for the codes of GATS's own list, so that a code that GATS added
+    since is among them; one that is no six digits is close to none, so a refusal never fails on
+    what GATS lists.
+
+    Args:
+        value: The code refused, six digits, e.g. ``"020119"``.
+        codes: The codes of the list to their names, e.g. ``{"020110": "Bovine Carcass Fr/Ch"}``.
     """
-    target = int(value)
+    text = str(value)
+    target = int(text)
 
     def shared(code: str) -> int:
-        return next((i for i, (a, b) in enumerate(zip(value, code, strict=False)) if a != b), 6)
+        return next((i for i, (a, b) in enumerate(zip(text, code, strict=False)) if a != b), 6)
 
-    ranked = sorted(codes, key=lambda code: (-shared(code), abs(int(code) - target), code))
+    ranked = sorted(
+        (code for code in codes if _HS6_FULL.fullmatch(code)),
+        key=lambda code: (-shared(code), abs(int(code) - target), code),
+    )
     return [(code, codes[code]) for code in ranked[:3]]
 
 
@@ -715,9 +660,9 @@ def validate_hs6_prefix(hs6_code: str, *, hint: str = f"{HS6_TASK} lists the cod
 
     The shape alone, as ``validate_hs10_code`` checks an HS10 filter: the filter of
     ``list_hs6_commodities`` keeps the packaged codes that start with it, so a code or a
-    prefix the list lacks selects nothing, an empty list. ``validate_hs6_code``, the UN
-    Trade filter's check, runs it first. Digits only: a dot or a space would match
-    nothing.
+    prefix the list lacks selects nothing, an empty list. The UN Trade tasks run it before any
+    request and then look a full code that the packaged list lacks up in GATS's own list
+    (``tasks._look_up_hs6``). Digits only: a dot or a space would match nothing.
 
     Args:
         hs6_code: E.g. ``"100190"`` (Wheat, except Durum, one code), ``"0201"`` (an HS
@@ -740,38 +685,3 @@ def validate_hs6_prefix(hs6_code: str, *, hint: str = f"{HS6_TASK} lists the cod
             source=SOURCE,
         )
     return hs6_code
-
-
-def validate_hs6_code(hs6_code: str) -> str:
-    """Check an HS6 filter: 1 to 6 ASCII digits as text, a full code only if it is packaged.
-
-    The UN Trade records carry ``hS6Code`` as six digits as text (``"070700"``), every
-    recorded one a code of the packaged ``HS6Commodities`` list. The filter keeps the
-    records whose code starts with it: a shorter one is a prefix, e.g. the chapter
-    ``"03"`` or the heading ``"0304"``, accepted as digits; a full six-digit code must be
-    in the packaged list, since one it lacks would select nothing. Digits only: a dot or
-    a space would match nothing.
-
-    Args:
-        hs6_code: E.g. ``"030444"`` (Codlet Fillets Frh/Ch, one product), ``"0304"`` (an
-            HS heading), ``"03"`` (chapter 03).
-
-    Returns:
-        The filter, unchanged.
-
-    Raises:
-        InvalidRequestError: When it is not text of 1 to 6 digits from 0 to 9
-            (``validate_hs6_prefix``).
-        UnknownCode: When it is a six-digit code the packaged list lacks, naming up to
-            three listed codes that share the most leading digits with it, with their
-            upstream names.
-    """
-    validate_hs6_prefix(hs6_code)
-    if len(hs6_code) < 6:
-        return hs6_code
-    return HS6_CODES.check(
-        "hs6_code",
-        hs6_code,
-        closest=lambda value, codes: _sharing_digits(str(value), codes),
-        reason=HS6_REASON,
-    )

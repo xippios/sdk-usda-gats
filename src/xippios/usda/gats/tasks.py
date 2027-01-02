@@ -16,10 +16,10 @@ The six Census data tasks, ``get_census_exports``, ``get_census_imports`` and
 ``get_census_reexports``, and ``get_customs_district_exports``, ``get_customs_district_imports``
 and ``get_customs_district_reexports`` by US customs district, answer one partner and one month
 across every HS10 product (and district), as one upstream call returns it; never paged, never
-sliced upstream. Before that call they check the arguments (``params``) and fetch a release
-list, which the client caches for an hour (``_client.RELEASE_DATES_PATHS``): GATS answers a
-month it has not released with ``[]``, the same as a partner without trade
-(``future_month.json`` and ``no_data_valid_partner.json`` under
+sliced upstream. Before that call they check the arguments (``params``), look a newer code up
+("Newer codes" below) and fetch a release list, which the client caches for an hour
+(``_client.RELEASE_DATES_PATHS``): GATS answers a month it has not released with ``[]``, the
+same as a partner without trade (``future_month.json`` and ``no_data_valid_partner.json`` under
 ``tests/fixtures/get_census_exports/``), so a month after the latest the list holds is refused
 as ``NotFoundError`` naming the months it holds, and the refusal says that the release list was
 read and no data requested. A month it lacks before that, before 196701 where both lists begin,
@@ -27,7 +27,7 @@ is a period GATS holds no data for: the exports and imports forms answer it with
 and a note that names what the list holds, and send no data request (sdk-core ADR-0061, decision
 6), while the forms whose list is another flow's keep refusing every month it lacks. A month
 after the last of a discontinued code that is no other code's parent is a period without data
-too: every form answers it with the empty list, sending no request, and a note in the words of
+too: every form answers it with the empty list, requesting no data, and a note in the words of
 the refusal it replaced (``params.leaf_note``). The imports forms check the imports list
 (``GATSData_GetCensusImportDataReleaseInfo``); the exports forms and, by assumption, the
 re-exports forms check the exports list (``GATSData_GetCensusExportDataReleaseInfo``): upstream
@@ -36,6 +36,22 @@ listed under ``"X"`` in ``GATSData_GetCommodities``. An empty list for a listed 
 released month is a successful empty result. ``hs10_code`` keeps the records whose code starts
 with it, and ``customs_district_id`` the records of one district, after the one data call;
 nothing else is selected, ordered or changed.
+
+Newer codes. GATS answers an unknown country with the empty list and takes no district and no HS6
+code at all, so the twelve Census data tasks, the three UN Trade data tasks and
+``get_un_release_dates`` refuse one that GATS does not list. A code that the packaged list holds
+passes without a request. One that it lacks may be newer than the package, so GATS's own list is
+read for it, one request, which core keeps a day for the process: a code of that list goes on and
+is named in ``meta.names``, and one that it lacks too is refused, naming the day on which the
+list was read and its closest codes (``_look_up_country``, ``_look_up_district``,
+``_look_up_hs6``; conventions §5; sdk-core ADR-0074;
+https://github.com/xippios/sdk-usda-gats/issues/41). Every check that sends nothing comes before
+the first look-up, that of an ISO or GENC code among them, which is no code of GATS's own
+whatever its list holds by now (``_check_country``). Each list is one request more in the most
+that a task's description states. After a look-up a refusal of the task's own, and the note that
+answers a leaf's month, name each newer code with the list of GATS's own in which it was looked
+up (``_looked_up``). ``list_countries``, ``list_customs_districts`` and ``list_hs6_commodities``
+show the packaged lists and no newer code.
 
 Release metadata. ``meta.vintage`` of ``get_census_exports`` and ``get_census_imports`` is
 ``releaseTimeStamp`` of the month's record in its release list, as upstream states it
@@ -90,8 +106,8 @@ through the tool set's hooks (``mcp_add_options``, ``mcp_apply_options``). The e
 ``xippios-usda-gats-mcp`` sets the MCP ceiling, since core's ``main`` applies the option, and so
 does a host that applies the tool set's hooks with their defaults. The ceiling is process-wide:
 a Python or HTTP call made in the MCP server's process meets the MCP ceiling too. Every argument
-is checked first, the partner code for the start and for the end month, and a parent code passes
-for every month (``params.validate_partner_month``). The months after the last of a discontinued
+is checked first, then the partner and the district looked up where the packaged list lacks one,
+and a parent code passes for every month. The months after the last of a discontinued
 code that is no other code's parent are passed over without a request and named in a note
 (``params.leaf_note``). The flow's release list is fetched once, unless every month is such a
 leaf's, the imports list for imports and the exports list for exports and, by the same
@@ -126,13 +142,14 @@ upstream's words, under GATS's own codes. Reporter, partner and HS6 codes stay G
 ``list_countries`` and ``list_hs6_commodities`` list them; nothing is mapped onto another
 source's codes (sdk-core ADR-0028). Before the call they check the arguments, the two country
 codes for membership only, since the UN data keeps codes the countries list marks
-discontinued in 1987 (``DA``, Denmark) for 2019, and fetch the flow's UN Trade release
-list, which the client keeps for a day (``_client.UN_TRADE_TTL``), the feed being
+discontinued in 1987 (``DA``, Denmark) for 2019, look a newer code up, the reporter and the
+partner in the one countries list, and fetch the flow's UN Trade release list, which the
+client keeps for a day (``_client.UN_TRADE_TTL``), the feed being
 frozen. An ISO or GENC code that several listed codes share (``"AUS"``: ``A2``, ``AS``),
 given as a country code, is refused after that list is read, naming first the codes it
 holds as reporters (``AS``), since the recorded lists follow no rule on the codes
 themselves (``_un_ranked``); when the list cannot be read the refusal comes unranked, and
-every other refusal comes before any request. GATS answers an unknown reporter, a year
+either way no list of codes is looked in. GATS answers an unknown reporter, a year
 far ahead and
 a year not released alike with ``[]`` (``unknown_reporter.json``, ``future_year.json``,
 ``unreleased_year.json`` under ``tests/fixtures/get_un_trade_exports/``), so a
@@ -191,6 +208,7 @@ is read, naming the four it carries. A listed code that no record names as its p
 child such as ``A2``, keeps no country.
 """
 
+import contextlib
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from datetime import datetime
 from typing import Protocol
@@ -200,6 +218,7 @@ from xippios.core import (
     Ceiling,
     InvalidRequestError,
     NotFoundError,
+    PackagedCodes,
     PackagedList,
     Result,
     ResultCap,
@@ -218,9 +237,13 @@ from xippios.usda.gats import api
 from xippios.usda.gats._client import COMMODITIES_PATH, SOURCE
 from xippios.usda.gats.api.get_commodities import COMMODITIES
 from xippios.usda.gats.errors import (
+    DISTRICT_REASON,
+    HS6_REASON,
     PARENT_REASON,
+    PARTNER_REASON,
     REGION_REASON,
     REGIONS_TASK,
+    REPORTER_REASON,
     UN_PARTNER_REASON,
 )
 from xippios.usda.gats.models import (
@@ -241,20 +264,21 @@ from xippios.usda.gats.models import (
 )
 from xippios.usda.gats.params import (
     COUNTRIES,
+    COUNTRY_CODES,
     DISTRICTS,
     HS6_CODES,
     PACKAGE,
     REGIONS,
+    closest_hs6_codes,
     leaf_last_month,
     leaf_note,
     shared_three_letter_code,
+    three_letter_codes,
     validate_country_code,
     validate_customs_district_id,
-    validate_hs6_code,
     validate_hs6_prefix,
     validate_hs10_code,
-    validate_partner_month,
-    validate_reporter_code,
+    validate_month,
     validate_since,
     validate_statistical_year_month,
     validate_year,
@@ -329,15 +353,16 @@ SERIES = Ceiling(
 )
 """The most months one series call spans, core's one ``Ceiling`` (sdk-core ADR-0054).
 
-60 months, five years, in Python and over HTTP, a self-imposed bound: one data request per
-month and the release list unless the client keeps it, at the client's pace of one request
-per second, so the longest series takes about a minute and spends up to 61 of
-api.data.gov's 1,000 requests per hour for the key. The MCP server starts with 24, two
-years, up to 25 requests and about 25 seconds for one tool call, and its
-``--series-months`` sets another from 1 to 60 through the tool set's hooks,
-``mcp_add_options`` and ``mcp_apply_options``. The ceiling in force, ``SERIES.value``, is
-the process's: a Python or HTTP call made in the MCP server's process meets the MCP
-ceiling too, so one ceiling, and one MCP server, per process."""
+60 months, five years, in Python and over HTTP, a self-imposed bound: one data request per month,
+the release list unless the client keeps it, and GATS's own list of countries, and of customs
+districts where the series takes one, for a code that the packaged list lacks, at the client's
+pace of one request per second, so the longest series takes about a minute and spends up to 63 of
+api.data.gov's 1,000 requests per hour for the key, 62 without a district. The MCP server starts
+with 24, two years, up to 27 requests, 26 without a district, and about 27 seconds for one tool
+call, and its ``--series-months`` sets another from 1 to 60 through the tool set's hooks,
+``mcp_add_options`` and ``mcp_apply_options``. The ceiling in force, ``SERIES.value``, is the
+process's: a Python or HTTP call made in the MCP server's process meets the MCP ceiling too, so
+one ceiling, and one MCP server, per process."""
 
 mcp_add_options = SERIES.add_options
 """Add ``--series-months`` to the MCP server's command line, a hook of core's ``main``."""
@@ -507,6 +532,43 @@ def _product_type(product_type: ProductType) -> ProductType:
         ) from None
 
 
+def _check_country(
+    code: str, param: str, reason: str, reporters: frozenset[str] | None = None
+) -> None:
+    """Refuse a country code that is none of GATS's own whatever its list holds by now.
+
+    A value that is no text and an ISO or GENC code (``params.three_letter_codes``) are refused
+    without a request. Any other code that the packaged list lacks may be one that GATS added
+    since, so its refusal is left to the look-up, which a task awaits once every check of the call
+    passed: ``look_up`` would refuse such a value too, before its own request and not before that
+    of an earlier look-up (conventions §5). ``reporters`` ranks the codes that the refusal of a
+    shared ISO or GENC code names (``_un_ranked``).
+
+    Args:
+        code: The code of the call, e.g. ``"CH"``.
+        param: Its parameter, e.g. ``"partner_code"``.
+        reason: Why the package refuses an unknown one, e.g. ``errors.PARTNER_REASON``.
+        reporters: The reporters of a UN Trade release list, or ``None``.
+    """
+    try:
+        validate_country_code(code, param, reason=reason, reporters=reporters)
+    except UnknownCode as unknown:
+        if three_letter_codes(unknown.value):
+            raise
+
+
+def _check_filters(hs10_code: str | None, customs_district_id: int | None) -> None:
+    """The form of a Census data task's two filters, before any request; see ``params``.
+
+    A district that the packaged list lacks is left to the look-up, as a country is.
+    """
+    if hs10_code is not None:
+        validate_hs10_code(hs10_code)
+    if customs_district_id is not None:
+        with contextlib.suppress(UnknownCode):
+            validate_customs_district_id(customs_district_id)
+
+
 def _check(
     partner_code: str,
     year: int,
@@ -514,12 +576,111 @@ def _check(
     hs10_code: str | None,
     customs_district_id: int | None = None,
 ) -> None:
-    """Every argument of a Census data task, before any call; see ``params``."""
-    validate_partner_month(partner_code, year, month)
-    if hs10_code is not None:
-        validate_hs10_code(hs10_code)
+    """Every argument of a Census month task, before any request; see ``params``."""
+    _check_country(partner_code, "partner_code", PARTNER_REASON)
+    validate_year(year)
+    validate_month(month)
+    _check_filters(hs10_code, customs_district_id)
+
+
+async def _look_up_country(code: str, param: str, reason: str) -> None:
+    """Refuse a country code that neither the packaged list nor GATS's own holds.
+
+    By core's ``look_up`` (conventions §5; sdk-core ADR-0074). A packaged code sends nothing. For
+    another GATS's own list is read, one request, which core keeps a day for the process, and a
+    code of that list goes on, named in ``meta.names`` by the task's ``names_codes``. The reporter
+    and the partner of a UN Trade task share the one list. ``_check_country`` refused what is no
+    code of GATS's own before, so this hands no ``hints`` over.
+
+    Raises:
+        UnknownCode: GATS's list lacks the code too: it names the day on which the list was read
+            and up to three close codes, or ``params.COUNTRY_CODES`` where none is close.
+    """
+    await COUNTRIES.look_up(param, code, api.get_countries, otherwise=COUNTRY_CODES, reason=reason)
+
+
+async def _look_up_district(customs_district_id: int | None) -> None:
+    """Refuse a customs district that neither the packaged list nor GATS's own holds, if given.
+
+    As ``_look_up_country`` does, naming the nearest ids of GATS's list.
+    """
     if customs_district_id is not None:
-        validate_customs_district_id(customs_district_id)
+        await DISTRICTS.look_up(
+            "customs_district_id",
+            customs_district_id,
+            api.get_customs_districts,
+            reason=DISTRICT_REASON,
+        )
+
+
+async def _look_up_hs6(hs6_code: str | None) -> None:
+    """Refuse a six-digit HS6 code that neither the packaged list nor GATS's own holds, if given.
+
+    As ``_look_up_country`` does, naming the codes that share the most leading digits with it
+    (``params.closest_hs6_codes``).
+    """
+    if hs6_code is not None:
+        await HS6_CODES.look_up(
+            "hs6_code",
+            hs6_code,
+            api.get_hs6_commodities,
+            closest=closest_hs6_codes,
+            reason=HS6_REASON,
+        )
+
+
+def _looked_up(*codes: tuple[str, str | int | None, PackagedCodes]) -> str:
+    """What a refusal or a note of the task's own says of the look-ups before it.
+
+    One sentence and a space, which names each code that the packaged list lacks with the list of
+    GATS's own in which the call looked it up, e.g. ``"The call looked up partner Q9 in GATS's own
+    list of countries. "``, and an empty text where the packaged lists hold every code. Core does
+    not tell a task whether a look-up read GATS's list or found it kept from an earlier call, so
+    the sentence says neither and is true of both (conventions §5). A code is compared with the
+    packaged records, since ``PackagedCodes.name_of`` names a code that the call's look-up
+    admitted too (sdk-core ADR-0074, decision 4).
+
+    Args:
+        codes: Each code of the call: what it stands for, e.g. ``"partner"``, the code or
+            ``None`` where the call leaves it out, and its packaged list.
+    """
+    newer = [
+        f"{what} {code} in GATS's own list of {listed.list_name}"
+        for what, code, listed in codes
+        if code is not None
+        and all(record[listed.code] != code for record in listed.packaged.records)
+    ]
+    return f"The call looked up {' and '.join(newer)}. " if newer else ""
+
+
+async def _look_up_census(partner_code: str, customs_district_id: int | None) -> str:
+    """Look the codes of a Census call up, its arguments checked; the text of ``_looked_up``."""
+    await _look_up_country(partner_code, "partner_code", PARTNER_REASON)
+    await _look_up_district(customs_district_id)
+    return _looked_up(
+        ("partner", partner_code, COUNTRIES),
+        ("customs district", customs_district_id, DISTRICTS),
+    )
+
+
+async def _look_up_un(
+    reporter_code: str, partner_country_code: str | None, hs6_code: str | None
+) -> str:
+    """Look the codes of a UN Trade call up, its arguments checked; the text of ``_looked_up``.
+
+    An ``hs6_code`` of fewer than six digits is a prefix, no code of a list, and is looked up in
+    none.
+    """
+    full = hs6_code if hs6_code is not None and len(hs6_code) == 6 else None
+    await _look_up_country(reporter_code, "reporter_code", REPORTER_REASON)
+    if partner_country_code is not None:
+        await _look_up_country(partner_country_code, "partner_country_code", UN_PARTNER_REASON)
+    await _look_up_hs6(full)
+    return _looked_up(
+        ("reporter", reporter_code, COUNTRIES),
+        ("partner", partner_country_code, COUNTRIES),
+        ("HS6 code", full, HS6_CODES),
+    )
 
 
 _RELEASE_LIST_READ = "The release list was read and no data was requested."
@@ -536,6 +697,7 @@ def _release_of(
     data: str | None = None,
     *,
     series: tuple[str, str] | None = None,
+    looked_up: str = "",
 ) -> DataReleaseInfo | None:
     """The month's record in the flow's release list, ``None`` where GATS holds no data.
 
@@ -549,8 +711,8 @@ def _release_of(
     (https://github.com/xippios/sdk-usda-esr/issues/88#issuecomment-7193147010). A task whose
     list is another flow's, ``data`` given, keeps refusing every month the list lacks, and
     the refusal names the list read and the assumption that it holds for its data, by the
-    maintainer's decision of 2026-11-26. Every refusal says that the release list was read
-    and no data requested, and when the list was fetched.
+    maintainer's decision of 2026-11-26. Every refusal says what was looked up before, that the
+    release list was read and no data requested, and when the list was fetched.
 
     Args:
         month_code: The requested month as six digits, e.g. ``"203501"``.
@@ -564,6 +726,8 @@ def _release_of(
         series: The first and the last month of a series task's range, six digits each,
             e.g. ``("202607", "202609")``: the refusal names the range and says that a
             series is refused whole. ``None`` for a month task.
+        looked_up: What the refusal says of the call's look-ups (``_looked_up``), an empty
+            text where the packaged lists hold every code.
 
     Returns:
         The month's record, or ``None`` for a month the list lacks at or before its latest
@@ -581,8 +745,8 @@ def _release_of(
         return None
     asked = data or flow
     when = (
-        f" {_RELEASE_LIST_READ} It was fetched at {fetched:%Y-%m-%d %H:%M} UTC and is kept for "
-        "an hour; a month released since then is refused until it is fetched again."
+        f" {looked_up}{_RELEASE_LIST_READ} It was fetched at {fetched:%Y-%m-%d %H:%M} UTC and is "
+        "kept for an hour; a month released since then is refused until it is fetched again."
     )
     own = (
         f" GATS publishes no release list for {asked}: the package read the {flow} list and "
@@ -676,20 +840,21 @@ async def _releases(product_type: ProductType) -> Answer[list[DataReleaseInfo]]:
 
 
 async def _release(
-    product_type: ProductType, year: int, month: int, data: str | None = None
+    product_type: ProductType, year: int, month: int, data: str | None, looked_up: str
 ) -> tuple[DataReleaseInfo | str, datetime]:
     """The month's record in the release list of ``product_type``, or a no-data note, and when.
 
-    The list comes from the client's cache when it holds it, and its time is the cache's
-    stored time on a hit, else the time it arrived; ``data`` names what was asked for when
-    the list is another flow's, e.g. ``"re-exports"``, and then a month the list lacks is
-    always refused. See ``_release_of`` and ``_no_data``.
+    The list comes from the client's cache when it holds it, and its time is the cache's stored
+    time on a hit, else the time it arrived; ``data`` names what was asked for when the list is
+    another flow's, e.g. ``"re-exports"``, and then a month the list lacks is always refused;
+    ``looked_up`` is what a refusal says of the call's look-ups. See ``_release_of`` and
+    ``_no_data``.
     """
     listed = await _releases(product_type)
     releases, fetched = listed.payload, listed.retrieved_at
     flow, operation = RELEASE_LISTS[product_type]
     code = f"{year:04d}{month:02d}"
-    release = _release_of(code, releases, fetched, flow, operation, data)
+    release = _release_of(code, releases, fetched, flow, operation, data, looked_up=looked_up)
     if release is None:
         return _no_data([code], releases, flow, operation, whole=True), fetched
     return release, fetched
@@ -728,8 +893,9 @@ def _data_meta(
     imports, not of the data answered, so ``vintage`` and ``published_at`` stay empty
     (sdk-core ADR-0060, decisions 2 and 8); and for a month without data, which has no
     release. ``request`` holds the task's arguments, a filter left ``None`` left out by
-    ``ResultMeta``. ``retrieved_at`` is the oldest of the call's reads, as the client gives
-    each (conventions §4); ``notes`` say what no record does, a month without data.
+    ``ResultMeta``. ``retrieved_at`` is the older of two reads, the release list's and the
+    data's, as the client gives each (conventions §4), and a look-up of a code counts for
+    neither; ``notes`` say what no record does, a month without data.
     """
     published_at = None if release is None else release.release_time_stamp
     return ResultMeta(
@@ -755,16 +921,17 @@ async def _month[R: _Coded](
     hs10_code: str | None,
     customs_district_id: int | None = None,
 ) -> tuple[list[R], ResultMeta]:
-    """A Census month task: the checks, a leaf's month, the release list, then ``fetch``.
+    """A Census month task: the checks, the look-ups, the release list, then ``fetch``.
 
-    Every argument is checked first (``_check``). A month after a discontinued leaf's last
-    (``params.leaf_last_month``) is a period without data: the empty list with
-    ``params.leaf_note``, nothing sent, the answer the packaged countries list's, so its
+    Every argument is checked first (``_check``), then the partner and the district are looked up
+    where the packaged list lacks one (``_look_up_census``). A month after a discontinued leaf's
+    last (``params.leaf_last_month``) is a period without data: the empty list with
+    ``params.leaf_note``, no data requested, the answer the packaged countries list's, so its
     ``retrieved_at`` is that list's fetch. Then the release list of ``product_type`` is read
-    (``_release``): a month GATS holds no data for answers the empty list with its note and
-    no data request. Else ``fetch`` asks for the month, and its records are kept by
-    ``hs10_code``; the district filter is the task's. ``meta.vintage`` is the month's
-    release time where the list is the data's own, ``data`` ``None``.
+    (``_release``): a month GATS holds no data for answers the empty list with its note and no
+    data request. Else ``fetch`` asks for the month, and its records are kept by ``hs10_code``;
+    the district filter is the task's. ``meta.vintage`` is the month's release time where the
+    list is the data's own, ``data`` ``None``.
 
     Args:
         fetch: The month's data wrapper, e.g. ``api.get_census_exports``.
@@ -785,6 +952,7 @@ async def _month[R: _Coded](
         ``ResultMeta``; the task builds its ``Result``, as ``_series`` says why.
     """
     _check(partner_code, year, month, hs10_code, customs_district_id)
+    looked_up = await _look_up_census(partner_code, customs_district_id)
     request: dict[str, object] = {
         "partner_code": partner_code,
         "year": year,
@@ -794,9 +962,9 @@ async def _month[R: _Coded](
     }
     last = leaf_last_month(partner_code)
     if last is not None and f"{year:04d}{month:02d}" > last:
-        note = leaf_note(partner_code, [(year, month)], whole=True)
+        note = leaf_note(partner_code, [(year, month)], whole=True, looked_up=looked_up)
         return [], _data_meta(endpoint, None, COUNTRIES.packaged.fetched, request, notes=[note])
-    release, listed_at = await _release(product_type, year, month, data)
+    release, listed_at = await _release(product_type, year, month, data, looked_up)
     if isinstance(release, str):
         return [], _data_meta(endpoint, None, listed_at, request, notes=[release])
     answer = await fetch(partner_code, year, month)
@@ -811,28 +979,28 @@ async def get_census_exports_async(
 ) -> Result[list[CensusExport]]:
     """US exports to one partner in one month by HS10 product, as the US Census Bureau reported.
 
-    One record per HS10 code exported that month, as upstream sends it: ``value`` (the snapshot
-    names no currency), ``quantity1`` and ``quantity2`` with four unit-of-measure ids
-    (``list_units_of_measure``). At most 2 requests, 8 attempts with retries: the exports
-    release list (``GATSData_GetCensusExportDataReleaseInfo``, kept by the client for an hour),
-    then the month (``GATSData_GetCensusExports``). The arguments are checked before either. A
-    month not released yet raises ``NotFoundError``; one before January 1967 gives an empty list
-    with a note and no data request, and a listed partner without exports an empty list.
-    ``meta.vintage`` is the
-    month's release time in that list, as upstream states it (``"2026-10-06T08:00:00"`` for
-    August 2026), the release that last revised the figures; ``meta.published_at`` is that time,
-    naive as FAS prints it (``meta.published_at_naive``).
+    One record per HS10 code exported that month: ``value`` (the snapshot names no currency),
+    ``quantity1`` and ``quantity2`` with four unit-of-measure ids (``list_units_of_measure``). At
+    most 3 requests, 12 attempts with retries: GATS's own countries list for a code that the
+    packaged one lacks, the exports release list (``GATSData_GetCensusExportDataReleaseInfo``, kept
+    by the client for an hour), then the month (``GATSData_GetCensusExports``). The arguments are
+    checked first. A month not released yet raises ``NotFoundError``; one before January 1967 gives
+    an empty list with a note and no data request, and a listed partner without exports an empty
+    list. ``meta.vintage`` is the month's release time in that list, as upstream states it
+    (``"2026-10-06T08:00:00"`` for August 2026), the release that last revised the figures;
+    ``meta.published_at`` is that time, naive (``meta.published_at_naive``).
 
     Args:
-        partner_code: GATS's two-character country code, not ISO, as ``list_countries`` lists
-            it, e.g. ``"CH"`` (China), ``"MX"`` (Mexico), ``"CA"`` (Canada), ``"JA"`` (Japan).
-            An unknown code is refused naming up to three close codes with their names
-            (``"CHN"`` leads to ``"CH"``), or ``list_countries`` when none is close. A parent
-            code, another record's ``country_parent_code`` in ``list_countries`` (``"Y1"``,
-            ``"AS"``), and the two-digit codes of region ``R99`` (``"01"`` Caribbean,nes to
-            ``"18"`` ASEAN) pass for every month; a code GATS discontinued before the month that
-            is no parent gives an empty list with no request and a note naming the listed codes
-            of the same name (``"D1"``, Denmark, after 198712, names ``"9U"``).
+        partner_code: GATS's two-character country code, not ISO, as ``list_countries`` lists it,
+            e.g. ``"CH"`` (China), ``"MX"`` (Mexico), ``"CA"`` (Canada), ``"JA"`` (Japan). A code
+            that the packaged list lacks costs one request for GATS's own list, kept a day, and is
+            refused, naming the closest codes, where that list lacks it too; an ISO or GENC code is
+            refused without a request, naming GATS's (``"CHN"`` leads to ``"CH"``). A parent code,
+            another record's ``country_parent_code`` in ``list_countries`` (``"Y1"``, ``"AS"``),
+            and the two-digit codes of region ``R99`` (``"01"`` Caribbean,nes to ``"18"`` ASEAN)
+            pass for every month; a code GATS discontinued before the month that is no parent gives
+            an empty list with no request and a note naming the listed codes of the same name
+            (``"D1"``, Denmark, after 198712, names ``"9U"``).
         year: Calendar year, four digits, e.g. ``2026``; the data starts in 1967.
         month: Calendar month from 1 to 12, e.g. ``8`` (August).
         hs10_code: Keep only the products whose HS10 code starts with this, 1 to 10
@@ -859,28 +1027,28 @@ async def get_census_imports_async(
 ) -> Result[list[CensusImport]]:
     """US imports from one partner in one month by HS10 product, as the US Census Bureau reported.
 
-    One record per HS10 code imported that month, as upstream sends it: every field of an export
-    record and five more, ``consumption_quantity1``, ``consumption_quantity2``,
-    ``consumption_value``, ``consumption_cif_value`` and ``cif_value``. At most 2 requests, 8
-    attempts with retries: the imports release list
-    (``GATSData_GetCensusImportDataReleaseInfo``, kept by the client for an hour), then the
-    month (``GATSData_GetCensusImport``). The arguments are checked before either. A month not
-    released yet raises ``NotFoundError``; one before January 1967 gives an empty list with a
-    note and no data request, and a listed partner without imports an empty list.
-    ``meta.vintage`` is the month's release time in that list, as upstream states it
-    (``"2026-10-06T08:00:00"`` for August 2026); ``meta.published_at`` is that time, naive
-    (``meta.published_at_naive``).
+    One record per HS10 code imported that month: every field of an export record and five more,
+    ``consumption_quantity1``, ``consumption_quantity2``, ``consumption_value``,
+    ``consumption_cif_value`` and ``cif_value``. At most 3 requests, 12 attempts with retries:
+    GATS's own countries list for a code that the packaged one lacks, the imports release list
+    (``GATSData_GetCensusImportDataReleaseInfo``, kept by the client for an hour), then the month
+    (``GATSData_GetCensusImport``). The arguments are checked first. A month not released yet
+    raises ``NotFoundError``; one before January 1967 gives an empty list with a note and no data
+    request, and a listed partner without imports an empty list. ``meta.vintage`` is the month's
+    release time in that list, as upstream states it (``"2026-10-06T08:00:00"`` for August 2026);
+    ``meta.published_at`` is that time, naive (``meta.published_at_naive``).
 
     Args:
-        partner_code: GATS's two-character country code, not ISO, as ``list_countries`` lists
-            it, e.g. ``"CH"`` (China), ``"MX"`` (Mexico), ``"CA"`` (Canada), ``"JA"`` (Japan).
-            An unknown code is refused naming up to three close codes with their names
-            (``"CHN"`` leads to ``"CH"``), or ``list_countries`` when none is close. A parent
-            code, another record's ``country_parent_code`` in ``list_countries`` (``"Y1"``,
-            ``"AS"``), and the two-digit codes of region ``R99`` (``"01"`` Caribbean,nes to
-            ``"18"`` ASEAN) pass for every month; a code GATS discontinued before the month that
-            is no parent gives an empty list with no request and a note naming the listed codes
-            of the same name (``"D1"``, Denmark, after 198712, names ``"9U"``).
+        partner_code: GATS's two-character country code, not ISO, as ``list_countries`` lists it,
+            e.g. ``"CH"`` (China), ``"MX"`` (Mexico), ``"CA"`` (Canada), ``"JA"`` (Japan). A code
+            that the packaged list lacks costs one request for GATS's own list, kept a day, and is
+            refused, naming the closest codes, where that list lacks it too; an ISO or GENC code is
+            refused without a request, naming GATS's (``"CHN"`` leads to ``"CH"``). A parent code,
+            another record's ``country_parent_code`` in ``list_countries`` (``"Y1"``, ``"AS"``),
+            and the two-digit codes of region ``R99`` (``"01"`` Caribbean,nes to ``"18"`` ASEAN)
+            pass for every month; a code GATS discontinued before the month that is no parent gives
+            an empty list with no request and a note naming the listed codes of the same name
+            (``"D1"``, Denmark, after 198712, names ``"9U"``).
         year: Calendar year, four digits, e.g. ``2026``; the data starts in 1967.
         month: Calendar month from 1 to 12, e.g. ``8`` (August).
         hs10_code: Keep only the products whose HS10 code starts with this, 1 to 10
@@ -909,25 +1077,26 @@ async def get_census_reexports_async(
 
     Re-exports, in upstream's words, "are all imported commodities from few countries into USA,
     that are ultimately exported out to other countries from USA". One record per HS10 code
-    re-exported that month, the fields of an export record. At most 2 requests, 8 attempts with
-    retries: the exports release list (``GATSData_GetCensusExportDataReleaseInfo``, kept by the
-    client for an hour), then the month (``GATSData_GetCensusReExports``). Upstream publishes no
-    re-export release list, so the package checks the exports list, assuming that it holds for
-    re-exports: a month it lacks raises ``NotFoundError``. ``meta.vintage`` and
-    ``meta.published_at`` stay empty, since that list states the exports' release, not the
-    re-exports'. The arguments are checked before either request; a listed partner without
-    re-exports gives an empty list.
+    re-exported that month, the fields of an export record. At most 3 requests, 12 attempts with
+    retries: GATS's own countries list for a code that the packaged one lacks, the exports release
+    list (``GATSData_GetCensusExportDataReleaseInfo``, kept by the client for an hour), then the
+    month (``GATSData_GetCensusReExports``). Upstream publishes no re-export release list, so the
+    package checks the exports list, assuming that it holds for re-exports: a month it lacks raises
+    ``NotFoundError``. ``meta.vintage`` and ``meta.published_at`` stay empty, since that list
+    states the exports' release, not the re-exports'. The arguments are checked first; a listed
+    partner without re-exports gives an empty list.
 
     Args:
-        partner_code: GATS's two-character country code, not ISO, as ``list_countries`` lists
-            it, e.g. ``"IC"`` (Iceland), ``"CH"`` (China), ``"MX"`` (Mexico). An unknown code is
-            refused naming up to three close codes with their names (``"CHN"`` leads to
-            ``"CH"``), or ``list_countries`` when none is close. A parent code, another record's
-            ``country_parent_code`` in ``list_countries`` (``"Y1"``, ``"AS"``), and the
-            two-digit codes of region ``R99`` (``"01"`` Caribbean,nes to ``"18"`` ASEAN) pass
-            for every month; a code GATS discontinued before the month that is no parent gives
-            an empty list with no request and a note naming the listed codes of the same name
-            (``"D1"``, Denmark, after 198712, names ``"9U"``).
+        partner_code: GATS's two-character country code, not ISO, as ``list_countries`` lists it,
+            e.g. ``"IC"`` (Iceland), ``"CH"`` (China), ``"MX"`` (Mexico). A code that the packaged
+            list lacks costs one request for GATS's own list, kept a day, and is refused, naming
+            the closest codes, where that list lacks it too; an ISO or GENC code is refused without
+            a request, naming GATS's (``"CHN"`` leads to ``"CH"``). A parent code, another record's
+            ``country_parent_code`` in ``list_countries`` (``"Y1"``, ``"AS"``), and the two-digit
+            codes of region ``R99`` (``"01"`` Caribbean,nes to ``"18"`` ASEAN) pass for every
+            month; a code GATS discontinued before the month that is no parent gives an empty list
+            with no request and a note naming the listed codes of the same name (``"D1"``, Denmark,
+            after 198712, names ``"9U"``).
         year: Calendar year, four digits, e.g. ``2026``; the data starts in 1967.
         month: Calendar month from 1 to 12, e.g. ``8`` (August).
         hs10_code: Keep only the products whose HS10 code starts with this, 1 to 10
@@ -961,32 +1130,33 @@ async def get_customs_district_exports_async(
 
     One record per customs district and HS10 code, as the US Census Bureau reported:
     ``customs_district_id`` and the ten fields of an export record; over the districts, a code's
-    records add up to its record in ``get_census_exports``, as recorded. At most 2 requests, 8
-    attempts with retries: the exports release list
-    (``GATSData_GetCensusExportDataReleaseInfo``, kept by the client for an hour), then the
-    month (``GATSData_GetCustomsDistrictsExports``). The arguments are checked before either. A
-    month the list lacks raises ``NotFoundError``, assuming that the list holds for the district
-    records; a listed partner without exports gives an empty list. ``meta.vintage`` and
-    ``meta.published_at`` stay empty, since that list states the Census exports' release, not
-    the district records'.
+    records add up to its record in ``get_census_exports``, as recorded. At most 4 requests, 16
+    attempts with retries: GATS's own countries and customs districts lists for a code that the
+    packaged ones lack, the exports release list (``GATSData_GetCensusExportDataReleaseInfo``, kept
+    by the client for an hour), then the month (``GATSData_GetCustomsDistrictsExports``). The
+    arguments are checked first. A month the list lacks raises ``NotFoundError``, assuming that the
+    list holds for the district records; a listed partner without exports gives an empty list.
+    ``meta.vintage`` and ``meta.published_at`` stay empty, since that list states the Census
+    exports' release, not the district records'.
 
     Args:
-        partner_code: GATS's two-character country code, not ISO, as ``list_countries`` lists
-            it, e.g. ``"IC"`` (Iceland), ``"CH"`` (China), ``"MX"`` (Mexico). Checked as for
-            ``get_census_exports``: an unknown code names close codes, a parent code (``"Y1"``)
-            and a two-digit code of region ``R99`` (``"01"``) pass for every month, and a
-            discontinued code that is no parent gives an empty list with a note after its
-            month.
+        partner_code: GATS's two-character country code, not ISO, as ``list_countries`` lists it,
+            e.g. ``"IC"`` (Iceland), ``"CH"`` (China), ``"MX"`` (Mexico). Checked as for
+            ``get_census_exports``: a code that the packaged list lacks costs one request for
+            GATS's own list, kept a day, and is refused, naming the closest codes, where that list
+            lacks it too; a parent code (``"Y1"``) and a two-digit code of region ``R99``
+            (``"01"``) pass for every month, and a discontinued code that is no parent gives an
+            empty list with a note after its month.
         year: Calendar year, four digits, e.g. ``2026``.
         month: Calendar month from 1 to 12, e.g. ``8`` (August).
         hs10_code: Keep only the products whose HS10 code starts with this, 1 to 10
             digits as text, e.g. ``"0709202000"`` (one product), ``"21"`` (chapter 21).
             ``None`` (the default) keeps every product.
-        customs_district_id: Keep only this US customs district, an id
-            ``list_customs_districts`` lists, e.g. ``10`` (NEW YORK, N.Y.), ``1``
-            (PORTLAND,MAINE), ``52`` (MIAMI, FLA.). ``None`` (the default) keeps every district.
-            Both filters apply after the one data request. An id the packaged districts list
-            lacks is refused before any request, naming the nearest listed ids with their names.
+        customs_district_id: Keep only this US customs district, an id ``list_customs_districts``
+            lists, e.g. ``10`` (NEW YORK, N.Y.), ``1`` (PORTLAND,MAINE), ``52`` (MIAMI, FLA.).
+            ``None`` (the default) keeps every district. Both filters apply after the one data
+            request. An id that the packaged list lacks costs one request for GATS's own list, kept
+            a day, and is refused, naming the nearest ids, where that list lacks it too.
     """
     records, meta = await _month(
         api.get_customs_districts_exports,
@@ -1015,31 +1185,32 @@ async def get_customs_district_imports_async(
 
     One record per customs district and HS10 code, as the US Census Bureau reported:
     ``customs_district_id`` and the fifteen fields of an import record, the consumption and CIF
-    fields among them. At most 2 requests, 8 attempts with retries: the imports release list
-    (``GATSData_GetCensusImportDataReleaseInfo``, kept by the client for an hour), then the
-    month (``GATSData_GetCustomsDistrictsImports``). The arguments are checked before either. A
-    month the list lacks raises ``NotFoundError``, assuming that the list holds for the district
-    records; a listed partner without imports gives an empty list. ``meta.vintage`` and
-    ``meta.published_at`` stay empty, since that list states the Census imports' release, not
-    the district records'.
+    fields among them. At most 4 requests, 16 attempts with retries: GATS's own countries and
+    customs districts lists for a code that the packaged ones lack, the imports release list
+    (``GATSData_GetCensusImportDataReleaseInfo``, kept by the client for an hour), then the month
+    (``GATSData_GetCustomsDistrictsImports``). The arguments are checked first. A month the list
+    lacks raises ``NotFoundError``, assuming that the list holds for the district records; a listed
+    partner without imports gives an empty list. ``meta.vintage`` and ``meta.published_at`` stay
+    empty, since that list states the Census imports' release, not the district records'.
 
     Args:
-        partner_code: GATS's two-character country code, not ISO, as ``list_countries`` lists
-            it, e.g. ``"IC"`` (Iceland), ``"CH"`` (China), ``"MX"`` (Mexico). Checked as for
-            ``get_census_exports``: an unknown code names close codes, a parent code (``"Y1"``)
-            and a two-digit code of region ``R99`` (``"01"``) pass for every month, and a
-            discontinued code that is no parent gives an empty list with a note after its
-            month.
+        partner_code: GATS's two-character country code, not ISO, as ``list_countries`` lists it,
+            e.g. ``"IC"`` (Iceland), ``"CH"`` (China), ``"MX"`` (Mexico). Checked as for
+            ``get_census_exports``: a code that the packaged list lacks costs one request for
+            GATS's own list, kept a day, and is refused, naming the closest codes, where that list
+            lacks it too; a parent code (``"Y1"``) and a two-digit code of region ``R99``
+            (``"01"``) pass for every month, and a discontinued code that is no parent gives an
+            empty list with a note after its month.
         year: Calendar year, four digits, e.g. ``2026``.
         month: Calendar month from 1 to 12, e.g. ``8`` (August).
         hs10_code: Keep only the products whose HS10 code starts with this, 1 to 10
             digits as text, e.g. ``"0304"`` (fish fillets), ``"0302140003"`` (one
             product), ``"03"`` (chapter 03). ``None`` (the default) keeps every product.
-        customs_district_id: Keep only this US customs district, an id
-            ``list_customs_districts`` lists, e.g. ``10`` (NEW YORK, N.Y.), ``4`` (BOSTON,
-            MASS.), ``1`` (PORTLAND,MAINE). ``None`` (the default) keeps every district. Both
-            filters apply after the one data request. An id the packaged districts list lacks is
-            refused before any request, naming the nearest listed ids with their names.
+        customs_district_id: Keep only this US customs district, an id ``list_customs_districts``
+            lists, e.g. ``10`` (NEW YORK, N.Y.), ``4`` (BOSTON, MASS.), ``1`` (PORTLAND,MAINE).
+            ``None`` (the default) keeps every district. Both filters apply after the one data
+            request. An id that the packaged list lacks costs one request for GATS's own list, kept
+            a day, and is refused, naming the nearest ids, where that list lacks it too.
     """
     records, meta = await _month(
         api.get_customs_districts_imports,
@@ -1067,33 +1238,34 @@ async def get_customs_district_reexports_async(
     """US re-exports to one partner in one month by US customs district and HS10 product.
 
     One record per customs district and HS10 code, as the US Census Bureau reported:
-    ``customs_district_id`` and the ten fields of a re-export record; over the districts, a
-    code's records add up to its record in ``get_census_reexports``, as recorded. At most 2
-    requests, 8 attempts with retries: the exports release list
-    (``GATSData_GetCensusExportDataReleaseInfo``, kept by the client for an hour), then the
-    month (``GATSData_GetCustomsDistrictsReExports``). Upstream publishes no re-export release
-    list, so the package checks the exports list, assuming that it holds for these records: a
-    month it lacks raises ``NotFoundError``. ``meta.vintage`` and ``meta.published_at`` stay
-    empty, since that list states the exports' release, not the re-exports'. The arguments are
-    checked before either request; a listed partner without re-exports gives an empty list.
+    ``customs_district_id`` and the ten fields of a re-export record; over the districts, a code's
+    records add up to its record in ``get_census_reexports``, as recorded. At most 4 requests, 16
+    attempts with retries: GATS's own countries and customs districts lists for a code that the
+    packaged ones lack, the exports release list (``GATSData_GetCensusExportDataReleaseInfo``, kept
+    for an hour), then the month (``GATSData_GetCustomsDistrictsReExports``). Upstream publishes no
+    re-export release list, so the package checks the exports list, assuming it holds for these
+    records: a month it lacks raises ``NotFoundError``. ``meta.vintage`` and ``meta.published_at``
+    stay empty, since that list states the exports' release, not the re-exports'. The arguments are
+    checked first; a listed partner without re-exports gives an empty list.
 
     Args:
-        partner_code: GATS's two-character country code, not ISO, as ``list_countries`` lists
-            it, e.g. ``"IC"`` (Iceland), ``"CH"`` (China), ``"MX"`` (Mexico). Checked as for
-            ``get_census_exports``: an unknown code names close codes, a parent code (``"Y1"``)
-            and a two-digit code of region ``R99`` (``"01"``) pass for every month, and a
-            discontinued code that is no parent gives an empty list with a note after its
-            month.
+        partner_code: GATS's two-character country code, not ISO, as ``list_countries`` lists it,
+            e.g. ``"IC"`` (Iceland), ``"CH"`` (China), ``"MX"`` (Mexico). Checked as for
+            ``get_census_exports``: a code that the packaged list lacks costs one request for
+            GATS's own list, kept a day, and is refused, naming the closest codes, where that list
+            lacks it too; a parent code (``"Y1"``) and a two-digit code of region ``R99``
+            (``"01"``) pass for every month, and a discontinued code that is no parent gives an
+            empty list with a note after its month.
         year: Calendar year, four digits, e.g. ``2026``.
         month: Calendar month from 1 to 12, e.g. ``8`` (August).
         hs10_code: Keep only the products whose HS10 code starts with this, 1 to 10
             digits as text, e.g. ``"62"`` (chapter 62), ``"1905901049"`` (one product).
             ``None`` (the default) keeps every product.
-        customs_district_id: Keep only this US customs district, an id
-            ``list_customs_districts`` lists, e.g. ``10`` (NEW YORK, N.Y.), ``41`` (CLEVELAND,
-            OHIO), ``52`` (MIAMI, FLA.). ``None`` (the default) keeps every district. Both
-            filters apply after the one data request. An id the packaged districts list lacks is
-            refused before any request, naming the nearest listed ids with their names.
+        customs_district_id: Keep only this US customs district, an id ``list_customs_districts``
+            lists, e.g. ``10`` (NEW YORK, N.Y.), ``41`` (CLEVELAND, OHIO), ``52`` (MIAMI, FLA.).
+            ``None`` (the default) keeps every district. Both filters apply after the one data
+            request. An id that the packaged list lacks costs one request for GATS's own list, kept
+            a day, and is refused, naming the nearest ids, where that list lacks it too.
     """
     records, meta = await _month(
         api.get_customs_districts_re_exports,
@@ -1120,11 +1292,11 @@ def _series_months(
 ) -> list[tuple[int, int]]:
     """Every argument of a series task, checked before any call; its months in order.
 
-    ``validate_partner_month`` checks the partner code, the year and the month of the start and
-    then of the end month; a discontinued code passes for every month, and ``_series`` passes
-    over the months after a leaf's last. Then the start must not be after the end, the span
-    must pass ``SERIES.check``, ``hs10_code`` must pass ``validate_hs10_code`` and
-    ``customs_district_id`` ``validate_customs_district_id``. A refusal of the span is core's:
+    The partner code passes ``_check_country`` and the year and the month of the start and then
+    of the end month their checks; a discontinued code passes for every month, and ``_series``
+    passes over the months after a leaf's last. Then the start must not be after the end, the
+    span must pass ``SERIES.check`` and the two filters ``_check_filters``. A code that the
+    packaged list lacks is left to ``_series``' look-ups. A refusal of the span is core's:
     it names the ceiling in force and, below 60, that it is the ceiling set for this process,
     that the MCP server starts with 24 by default and that ``--series-months`` raises it, up to
     60, and says that nothing was sent.
@@ -1134,14 +1306,15 @@ def _series_months(
         first, e.g. ``[(2026, 7), (2026, 8)]``.
 
     Raises:
-        UnknownCode: The packaged countries list lacks ``partner_code``, or the packaged
-            customs districts list ``customs_district_id``.
-        InvalidRequestError: A year or a month is not valid, the start is after the end,
-            the range spans more months than ``SERIES.value``, ``hs10_code`` is not 1 to 10
-            digits, or ``customs_district_id`` is no integer.
+        UnknownCode: ``partner_code`` is an ISO or GENC code.
+        InvalidRequestError: ``partner_code`` is no text, a year or a month is not valid, the
+            start is after the end, the range spans more months than ``SERIES.value``,
+            ``hs10_code`` is not 1 to 10 digits, or ``customs_district_id`` is no integer.
     """
-    validate_partner_month(partner_code, start_year, start_month)
-    validate_partner_month(partner_code, end_year, end_month)
+    _check_country(partner_code, "partner_code", PARTNER_REASON)
+    for year, month in ((start_year, start_month), (end_year, end_month)):
+        validate_year(year)
+        validate_month(month)
     start = f"{start_year:04d}-{start_month:02d}"
     end = f"{end_year:04d}-{end_month:02d}"
     if (start_year, start_month) > (end_year, end_month):
@@ -1162,10 +1335,7 @@ def _series_months(
             f"{SERIES.value} months one after another."
         ),
     )
-    if hs10_code is not None:
-        validate_hs10_code(hs10_code)
-    if customs_district_id is not None:
-        validate_customs_district_id(customs_district_id)
+    _check_filters(hs10_code, customs_district_id)
     return [(index // 12, index % 12 + 1) for index in range(first, last + 1)]
 
 
@@ -1182,12 +1352,13 @@ async def _series[R: _Coded](
     hs10_code: str | None,
     customs_district_id: int | None = None,
 ) -> tuple[list[R], ResultMeta]:
-    """A series: the checks, the release list once, then ``fetch`` month by month.
+    """A series: the checks, the look-ups, the release list once, then ``fetch`` month by month.
 
-    The arguments are checked first (``_series_months``). The months after the last of a
-    discontinued leaf (``params.leaf_last_month``) are passed over without a request and named
-    in ``params.leaf_note``'s note; when they are the whole range, nothing is sent and the
-    answer is the packaged countries list's. The release list of ``product_type`` is fetched
+    The arguments are checked first (``_series_months``), then the partner and the district are
+    looked up where the packaged list lacks one (``_look_up_census``). The months after the last
+    of a discontinued leaf (``params.leaf_last_month``) are passed over without a request and
+    named in ``params.leaf_note``'s note; when they are the whole range, no data is requested and
+    the answer is the packaged countries list's. The release list of ``product_type`` is fetched
     once, or answered by the client's cache, and every other month of the range is looked up in
     it (``_release_of``): the first month after its latest, or for another flow's list the first
     it lacks, raises ``NotFoundError`` before any data request, so a range is never trimmed to
@@ -1234,6 +1405,7 @@ async def _series[R: _Coded](
         hs10_code,
         customs_district_id,
     )
+    looked_up = await _look_up_census(partner_code, customs_district_id)
     codes = [f"{year:04d}{month:02d}" for year, month in months]
     request: dict[str, object] = {
         "partner_code": partner_code,
@@ -1248,7 +1420,7 @@ async def _series[R: _Coded](
     ended = [month for month, code in zip(months, codes, strict=True) if last and code > last]
     held = [code for code in codes if not last or code <= last]
     if not held:
-        note = leaf_note(partner_code, ended, whole=True)
+        note = leaf_note(partner_code, ended, whole=True, looked_up=looked_up)
         meta = _newest_meta(endpoint, None, COUNTRIES.packaged.fetched, request, [note])
         return [], meta
     listed = await _releases(product_type)
@@ -1256,7 +1428,14 @@ async def _series[R: _Coded](
     flow, operation = RELEASE_LISTS[product_type]
     found = {
         code: _release_of(
-            code, releases, fetched, flow, operation, data, series=(codes[0], codes[-1])
+            code,
+            releases,
+            fetched,
+            flow,
+            operation,
+            data,
+            series=(codes[0], codes[-1]),
+            looked_up=looked_up,
         )
         for code in held
     }
@@ -1322,26 +1501,26 @@ async def get_census_export_series_async(
 ) -> Result[list[CensusExport]]:
     """US exports to one partner over a range of months by HS10 product, oldest month first.
 
-    The records ``get_census_exports`` answers for each month from the start month to the end
-    month, both included, as one list in month order; every record carries its month in
-    ``date``. At most 61 requests, 244 attempts with retries, in Python and over HTTP, and 25 in
-    100 on the MCP server at its default ceiling of 24 months: the exports release list
-    (``GATSData_GetCensusExportDataReleaseInfo``) once, or none while the client keeps it, then
-    one ``GATSData_GetCensusExports`` request per month, one after another. A failure after the
-    first month names the months answered, and none is returned. Everything is checked before
-    the first request; a month not released yet refuses the series with ``NotFoundError``, and
-    the months before January 1967 are passed over with a note. ``meta.vintage`` is the newest
-    release time among the months, as upstream states it; ``meta.published_at`` is that time,
-    naive.
+    The records ``get_census_exports`` answers for each month from the start to the end month, both
+    included, in month order, each with its month in ``date``. At most 62 requests, 248 attempts
+    with retries, in Python and over HTTP, and 26 in 104 on the MCP server at its default ceiling
+    of 24 months: GATS's own countries list for a code that the packaged one lacks, the exports
+    release list (``GATSData_GetCensusExportDataReleaseInfo``) once, unless the client keeps it,
+    then one ``GATSData_GetCensusExports`` request per month, one after another. A failure after
+    the first month names the months answered, and none is returned. The arguments are checked
+    first; a month not released yet refuses the series with ``NotFoundError``, and the months
+    before January 1967 are passed over with a note. ``meta.vintage`` is the newest release time
+    among the months; ``meta.published_at`` is that time, naive.
 
     Args:
-        partner_code: GATS's two-character country code, not ISO, as ``list_countries`` lists
-            it, e.g. ``"IC"`` (Iceland), ``"CH"`` (China), ``"MX"`` (Mexico). Checked as for
-            ``get_census_exports``, for the start and for the end month; the months after the
-            last of a discontinued code that is no parent are passed over with a note
-            (``"D1"``, Denmark, 198712, for 1987-06 to 1988-01), while a parent code (``"Y1"``,
-            ``"AS"``)
-            and a two-digit code of region ``R99`` (``"01"``, ``"18"``) pass for every month.
+        partner_code: GATS's two-character country code, not ISO, as ``list_countries`` lists it,
+            e.g. ``"IC"`` (Iceland), ``"CH"`` (China), ``"MX"`` (Mexico). Checked as for
+            ``get_census_exports``: a code that the packaged list lacks costs one request for
+            GATS's own list, kept a day, and is refused, naming the closest codes, where that list
+            lacks it too. The months after the last of a discontinued code that is no parent are
+            passed over with a note (``"D1"``, Denmark, 198712, for 1987-06 to 1988-01), while a
+            parent code (``"Y1"``, ``"AS"``) and a two-digit code of region ``R99`` (``"01"``,
+            ``"18"``) pass for every month.
         start_year: The first month's year, four digits, e.g. ``2026``; the data starts
             in January 1967.
         start_month: The first month, 1 to 12, e.g. ``6`` (June).
@@ -1384,26 +1563,26 @@ async def get_census_import_series_async(
 ) -> Result[list[CensusImport]]:
     """US imports from one partner over a range of months by HS10 product, oldest month first.
 
-    The records ``get_census_imports`` answers for each month from the start month to the end
-    month, both included, as one list in month order; every record carries its month in
-    ``date``. At most 61 requests, 244 attempts with retries, in Python and over HTTP, and 25 in
-    100 on the MCP server at its default ceiling of 24 months: the imports release list
-    (``GATSData_GetCensusImportDataReleaseInfo``) once, or none while the client keeps it, then
-    one ``GATSData_GetCensusImport`` request per month, one after another. A failure after the
-    first month names the months answered, and none is returned. Everything is checked before
-    the first request; a month not released yet refuses the series with ``NotFoundError``, and
-    the months before January 1967 are passed over with a note. ``meta.vintage`` is the newest
-    release time among the months in the imports list; ``meta.published_at`` is that time,
-    naive.
+    The records ``get_census_imports`` answers for each month from the start to the end month, both
+    included, in month order, each with its month in ``date``. At most 62 requests, 248 attempts
+    with retries, in Python and over HTTP, and 26 in 104 on the MCP server at its default ceiling
+    of 24 months: GATS's own countries list for a code that the packaged one lacks, the imports
+    release list (``GATSData_GetCensusImportDataReleaseInfo``) once, unless the client keeps it,
+    then one ``GATSData_GetCensusImport`` request per month, one after another. A failure after the
+    first month names the months answered, and none is returned. The arguments are checked first; a
+    month not released yet refuses the series with ``NotFoundError``, and the months before January
+    1967 are passed over with a note. ``meta.vintage`` is the newest release time among the months;
+    ``meta.published_at`` is that time, naive.
 
     Args:
-        partner_code: GATS's two-character country code, not ISO, as ``list_countries`` lists
-            it, e.g. ``"IC"`` (Iceland), ``"CH"`` (China), ``"MX"`` (Mexico). Checked as for
-            ``get_census_exports``, for the start and for the end month; the months after the
-            last of a discontinued code that is no parent are passed over with a note
-            (``"D1"``, Denmark, 198712, for 1987-06 to 1988-01), while a parent code (``"Y1"``,
-            ``"AS"``)
-            and a two-digit code of region ``R99`` (``"01"``, ``"18"``) pass for every month.
+        partner_code: GATS's two-character country code, not ISO, as ``list_countries`` lists it,
+            e.g. ``"IC"`` (Iceland), ``"CH"`` (China), ``"MX"`` (Mexico). Checked as for
+            ``get_census_exports``: a code that the packaged list lacks costs one request for
+            GATS's own list, kept a day, and is refused, naming the closest codes, where that list
+            lacks it too. The months after the last of a discontinued code that is no parent are
+            passed over with a note (``"D1"``, Denmark, 198712, for 1987-06 to 1988-01), while a
+            parent code (``"Y1"``, ``"AS"``) and a two-digit code of region ``R99`` (``"01"``,
+            ``"18"``) pass for every month.
         start_year: The first month's year, four digits, e.g. ``2026``; the data starts
             in January 1967.
         start_month: The first month, 1 to 12, e.g. ``6`` (June).
@@ -1446,25 +1625,26 @@ async def get_census_reexport_series_async(
 ) -> Result[list[CensusExport]]:
     """US re-exports to one partner over a range of months by HS10 product, oldest month first.
 
-    The records ``get_census_reexports`` answers for each month from the start month to the end
-    month, both included, as one list in month order; every record carries its month in
-    ``date``. At most 61 requests, 244 attempts with retries, in Python and over HTTP, and 25 in
-    100 on the MCP server at its default ceiling of 24 months: the exports release list once, or
-    none while the client keeps it, then one ``GATSData_GetCensusReExports`` request per month,
-    one after another. The package checks the exports list, assuming it holds, since upstream
-    publishes none for re-exports. Everything is checked before the first request, and a month
-    the list lacks refuses the series with ``NotFoundError``; a failure after the first month
-    names the months answered, and none is returned. ``meta.vintage`` and
-    ``meta.published_at`` stay empty: the list states no release of re-exports.
+    The records ``get_census_reexports`` answers for each month from the start to the end month,
+    both included, in month order, each with its month in ``date``. At most 62 requests, 248
+    attempts with retries, in Python and over HTTP, and 26 in 104 on the MCP server at its default
+    ceiling of 24 months: GATS's own countries list for a code that the packaged one lacks, the
+    exports release list once, unless the client keeps it, then one ``GATSData_GetCensusReExports``
+    request per month, one after another. The package checks the exports list, assuming it holds,
+    since upstream publishes none for re-exports. The arguments are checked first, and a month the
+    list lacks refuses the series with ``NotFoundError``; a failure after the first month names the
+    months answered, and none is returned. ``meta.vintage`` and ``meta.published_at`` stay empty:
+    the list states no release of re-exports.
 
     Args:
-        partner_code: GATS's two-character country code, not ISO, as ``list_countries`` lists
-            it, e.g. ``"IC"`` (Iceland), ``"CH"`` (China), ``"MX"`` (Mexico). Checked as for
-            ``get_census_exports``, for the start and for the end month; the months after the
-            last of a discontinued code that is no parent are passed over with a note
-            (``"D1"``, Denmark, 198712, for 1987-06 to 1988-01), while a parent code (``"Y1"``,
-            ``"AS"``)
-            and a two-digit code of region ``R99`` (``"01"``, ``"18"``) pass for every month.
+        partner_code: GATS's two-character country code, not ISO, as ``list_countries`` lists it,
+            e.g. ``"IC"`` (Iceland), ``"CH"`` (China), ``"MX"`` (Mexico). Checked as for
+            ``get_census_exports``: a code that the packaged list lacks costs one request for
+            GATS's own list, kept a day, and is refused, naming the closest codes, where that list
+            lacks it too. The months after the last of a discontinued code that is no parent are
+            passed over with a note (``"D1"``, Denmark, 198712, for 1987-06 to 1988-01), while a
+            parent code (``"Y1"``, ``"AS"``) and a two-digit code of region ``R99`` (``"01"``,
+            ``"18"``) pass for every month.
         start_year: The first month's year, four digits, e.g. ``2026``; the data starts
             in January 1967.
         start_month: The first month, 1 to 12, e.g. ``6`` (June).
@@ -1508,25 +1688,26 @@ async def get_customs_district_export_series_async(
 ) -> Result[list[CustomsDistrictExport]]:
     """US exports to one partner over a range of months by US customs district, oldest first.
 
-    The records ``get_customs_district_exports`` answers for each month from the start month to
-    the end month, both included, as one list in month order, each with its ``date`` and its
-    ``customs_district_id``. At most 61 requests, 244 attempts with retries, in Python and over
-    HTTP, and 25 in 100 on the MCP server at its default ceiling of 24 months: the exports
-    release list once, or none while the client keeps it, then one
-    ``GATSData_GetCustomsDistrictsExports`` request per month, one after another. The package
-    checks the exports list, assuming it holds for the district records. Everything is checked
-    before the first request, and a month the list lacks refuses the series with
-    ``NotFoundError``; a failure after the first month names the months answered, and none is
-    returned. ``meta.vintage`` and ``meta.published_at`` stay empty: the list states the Census
-    exports' release, not the district records'.
+    The records ``get_customs_district_exports`` answers for each month from the start to the end
+    month, both included, in month order, each with its ``date`` and ``customs_district_id``. At
+    most 63 requests, 252 attempts with retries, in Python and over HTTP, and 27 in 108 on the MCP
+    server at its default ceiling of 24 months: GATS's own countries and customs districts lists
+    for a code that the packaged ones lack, the exports release list once, unless the client keeps
+    it, then one ``GATSData_GetCustomsDistrictsExports`` request per month, one after another. The
+    arguments are checked first. The list is assumed to hold for the district records: a month it
+    lacks refuses the series with ``NotFoundError``; a failure after the first month names the
+    months answered, and none is returned. ``meta.vintage`` and ``meta.published_at`` stay empty:
+    the list states the Census exports' release.
 
     Args:
-        partner_code: GATS's two-character country code, not ISO, as ``list_countries`` lists
-            it, e.g. ``"IC"`` (Iceland), ``"CH"`` (China), ``"MX"`` (Mexico). Checked as for
-            ``get_census_exports``, for the start and for the end month; the months after the
-            last of a discontinued code that is no parent are passed over with a note
-            (``"D1"``, Denmark, 198712, for 1987-06 to 1988-01), while a parent code (``"Y1"``)
-            and a two-digit code of region ``R99`` (``"01"``) pass for every month.
+        partner_code: GATS's two-character country code, not ISO, as ``list_countries`` lists it,
+            e.g. ``"IC"`` (Iceland), ``"CH"`` (China), ``"MX"`` (Mexico). Checked as for
+            ``get_census_exports``: a code that the packaged list lacks costs one request for
+            GATS's own list, kept a day, and is refused, naming the closest codes, where that list
+            lacks it too. The months after the last of a discontinued code that is no parent are
+            passed over with a note (``"D1"``, Denmark, 198712, for 1987-06 to 1988-01), while a
+            parent code (``"Y1"``) and a two-digit code of region ``R99`` (``"01"``) pass for every
+            month.
         start_year: The first month's year, four digits, e.g. ``2026``; the lists that the
             months are checked against start in January 1967.
         start_month: The first month, 1 to 12, e.g. ``6`` (June).
@@ -1540,11 +1721,11 @@ async def get_customs_district_export_series_async(
             to 10 digits as text, e.g. ``"0709202000"`` (one product), ``"21"`` (chapter 21).
             ``None`` (the default) keeps every product.
         customs_district_id: Keep only this US customs district, in every month, an id
-            ``list_customs_districts`` lists, e.g. ``10`` (NEW YORK, N.Y.), ``1``
-            (PORTLAND,MAINE), ``52`` (MIAMI, FLA.). ``None`` (the default) keeps every
-            district. Both filters apply after each month's request. An id the packaged
-            districts list lacks is refused before any request, naming the nearest listed ids
-            with their names.
+            ``list_customs_districts`` lists, e.g. ``10`` (NEW YORK, N.Y.), ``1`` (PORTLAND,MAINE),
+            ``52`` (MIAMI, FLA.). ``None`` (the default) keeps every district. Both filters apply
+            after each month's request. An id that the packaged list lacks costs one request for
+            GATS's own list, kept a day, and is refused, naming the nearest ids, where that list
+            lacks it too.
     """
     records, meta = await _series(
         api.get_customs_districts_exports,
@@ -1575,25 +1756,26 @@ async def get_customs_district_import_series_async(
 ) -> Result[list[CustomsDistrictImport]]:
     """US imports from one partner over a range of months by US customs district, oldest first.
 
-    The records ``get_customs_district_imports`` answers for each month from the start month to
-    the end month, both included, as one list in month order, each with its ``date`` and its
-    ``customs_district_id``. At most 61 requests, 244 attempts with retries, in Python and over
-    HTTP, and 25 in 100 on the MCP server at its default ceiling of 24 months: the imports
-    release list once, or none while the client keeps it, then one
-    ``GATSData_GetCustomsDistrictsImports`` request per month, one after another. The package
-    checks the imports list, assuming it holds for the district records. Everything is checked
-    before the first request, and a month the list lacks refuses the series with
-    ``NotFoundError``; a failure after the first month names the months answered, and none is
-    returned. ``meta.vintage`` and ``meta.published_at`` stay empty: the list states the Census
-    imports' release, not the district records'.
+    The records ``get_customs_district_imports`` answers for each month from the start to the end
+    month, both included, in month order, each with its ``date`` and ``customs_district_id``. At
+    most 63 requests, 252 attempts with retries, in Python and over HTTP, and 27 in 108 on the MCP
+    server at its default ceiling of 24 months: GATS's own countries and customs districts lists
+    for a code that the packaged ones lack, the imports release list once, unless the client keeps
+    it, then one ``GATSData_GetCustomsDistrictsImports`` request per month, one after another. The
+    arguments are checked first. The list is assumed to hold for the district records: a month it
+    lacks refuses the series with ``NotFoundError``; a failure after the first month names the
+    months answered, and none is returned. ``meta.vintage`` and ``meta.published_at`` stay empty:
+    the list states the Census imports' release.
 
     Args:
-        partner_code: GATS's two-character country code, not ISO, as ``list_countries`` lists
-            it, e.g. ``"IC"`` (Iceland), ``"CH"`` (China), ``"MX"`` (Mexico). Checked as for
-            ``get_census_exports``, for the start and for the end month; the months after the
-            last of a discontinued code that is no parent are passed over with a note
-            (``"D1"``, Denmark, 198712, for 1987-06 to 1988-01), while a parent code (``"Y1"``)
-            and a two-digit code of region ``R99`` (``"01"``) pass for every month.
+        partner_code: GATS's two-character country code, not ISO, as ``list_countries`` lists it,
+            e.g. ``"IC"`` (Iceland), ``"CH"`` (China), ``"MX"`` (Mexico). Checked as for
+            ``get_census_exports``: a code that the packaged list lacks costs one request for
+            GATS's own list, kept a day, and is refused, naming the closest codes, where that list
+            lacks it too. The months after the last of a discontinued code that is no parent are
+            passed over with a note (``"D1"``, Denmark, 198712, for 1987-06 to 1988-01), while a
+            parent code (``"Y1"``) and a two-digit code of region ``R99`` (``"01"``) pass for every
+            month.
         start_year: The first month's year, four digits, e.g. ``2026``; the lists that the
             months are checked against start in January 1967.
         start_month: The first month, 1 to 12, e.g. ``6`` (June).
@@ -1607,10 +1789,11 @@ async def get_customs_district_import_series_async(
             to 10 digits as text, e.g. ``"0304"`` (fish fillets), ``"0302140003"`` (one
             product). ``None`` (the default) keeps every product.
         customs_district_id: Keep only this US customs district, in every month, an id
-            ``list_customs_districts`` lists, e.g. ``10`` (NEW YORK, N.Y.), ``4`` (BOSTON,
-            MASS.), ``1`` (PORTLAND,MAINE). ``None`` (the default) keeps every district. Both
-            filters apply after each month's request. An id the packaged districts list lacks
-            is refused before any request, naming the nearest listed ids with their names.
+            ``list_customs_districts`` lists, e.g. ``10`` (NEW YORK, N.Y.), ``4`` (BOSTON, MASS.),
+            ``1`` (PORTLAND,MAINE). ``None`` (the default) keeps every district. Both filters apply
+            after each month's request. An id that the packaged list lacks costs one request for
+            GATS's own list, kept a day, and is refused, naming the nearest ids, where that list
+            lacks it too.
     """
     records, meta = await _series(
         api.get_customs_districts_imports,
@@ -1641,25 +1824,26 @@ async def get_customs_district_reexport_series_async(
 ) -> Result[list[CustomsDistrictExport]]:
     """US re-exports to one partner over a range of months by US customs district, oldest first.
 
-    The records ``get_customs_district_reexports`` answers for each month from the start month
-    to the end month, both included, as one list in month order, each with its ``date`` and its
-    ``customs_district_id``. At most 61 requests, 244 attempts with retries, in Python and over
-    HTTP, and 25 in 100 on the MCP server at its default ceiling of 24 months: the exports
-    release list once, or none while the client keeps it, then one
-    ``GATSData_GetCustomsDistrictsReExports`` request per month, one after another. The package
-    checks the exports list, assuming it holds, since upstream publishes none for re-exports.
-    Everything is checked before the first request, and a month the list lacks refuses the
-    series with ``NotFoundError``; a failure after the first month names the months answered,
-    and none is returned. ``meta.vintage`` and ``meta.published_at`` stay empty: the list
-    states no release of re-exports.
+    The records ``get_customs_district_reexports`` answers for each month from the start to the end
+    month, both included, in month order, each with its ``date`` and ``customs_district_id``. At
+    most 63 requests, 252 attempts with retries, in Python and over HTTP, and 27 in 108 on the MCP
+    server at its default ceiling of 24 months: GATS's own countries and customs districts lists
+    for a code that the packaged ones lack, the exports release list once, unless the client keeps
+    it, then one ``GATSData_GetCustomsDistrictsReExports`` request per month, one after another.
+    The arguments are checked first. The exports list is assumed to hold, since upstream publishes
+    none for re-exports: a month it lacks refuses the series with ``NotFoundError``; a failure
+    after the first month names the months answered, and none is returned. ``meta.vintage`` and
+    ``meta.published_at`` stay empty: the list is the exports'.
 
     Args:
-        partner_code: GATS's two-character country code, not ISO, as ``list_countries`` lists
-            it, e.g. ``"IC"`` (Iceland), ``"CH"`` (China), ``"MX"`` (Mexico). Checked as for
-            ``get_census_exports``, for the start and for the end month; the months after the
-            last of a discontinued code that is no parent are passed over with a note
-            (``"D1"``, Denmark, 198712, for 1987-06 to 1988-01), while a parent code (``"Y1"``)
-            and a two-digit code of region ``R99`` (``"01"``) pass for every month.
+        partner_code: GATS's two-character country code, not ISO, as ``list_countries`` lists it,
+            e.g. ``"IC"`` (Iceland), ``"CH"`` (China), ``"MX"`` (Mexico). Checked as for
+            ``get_census_exports``: a code that the packaged list lacks costs one request for
+            GATS's own list, kept a day, and is refused, naming the closest codes, where that list
+            lacks it too. The months after the last of a discontinued code that is no parent are
+            passed over with a note (``"D1"``, Denmark, 198712, for 1987-06 to 1988-01), while a
+            parent code (``"Y1"``) and a two-digit code of region ``R99`` (``"01"``) pass for every
+            month.
         start_year: The first month's year, four digits, e.g. ``2026``; the lists that the
             months are checked against start in January 1967.
         start_month: The first month, 1 to 12, e.g. ``6`` (June).
@@ -1674,9 +1858,10 @@ async def get_customs_district_reexport_series_async(
             ``None`` (the default) keeps every product.
         customs_district_id: Keep only this US customs district, in every month, an id
             ``list_customs_districts`` lists, e.g. ``10`` (NEW YORK, N.Y.), ``41`` (CLEVELAND,
-            OHIO), ``52`` (MIAMI, FLA.). ``None`` (the default) keeps every district. Both
-            filters apply after each month's request. An id the packaged districts list lacks
-            is refused before any request, naming the nearest listed ids with their names.
+            OHIO), ``52`` (MIAMI, FLA.). ``None`` (the default) keeps every district. Both filters
+            apply after each month's request. An id that the packaged list lacks costs one request
+            for GATS's own list, kept a day, and is refused, naming the nearest ids, where that
+            list lacks it too.
     """
     records, meta = await _series(
         api.get_customs_districts_re_exports,
@@ -1774,25 +1959,22 @@ def _un_check(
     hs6_code: str | None,
     reporters: frozenset[str] | None = None,
 ) -> None:
-    """Every argument of a UN Trade data task, before the data call; see ``params``.
+    """Every argument of a UN Trade data task, before any request; see ``params``.
 
-    Both country codes are checked for membership in the packaged countries list only:
-    the Census tasks' ``discontinuedOn`` rule (``params.leaf_last_month``) does not apply,
-    since the UN data keeps GATS's older codes for 2019, among them ``DA`` (Denmark,
-    discontinued 198712), a leaf whose later months that rule answers with the empty list
-    and a note. ``reporters`` ranks the close codes of a refusal (``_un_ranked``).
+    Both country codes pass ``_check_country`` and ``hs6_code`` its form, 1 to 6 digits; a code
+    that the packaged list lacks is left to ``_look_up_un``. Membership is all that is asked of a
+    country: the Census tasks' ``discontinuedOn`` rule (``params.leaf_last_month``) does not
+    apply, since the UN data keeps GATS's older codes for 2019, among them ``DA`` (Denmark,
+    discontinued 198712), a leaf whose later months that rule answers with the empty list and a
+    note. ``reporters`` ranks the codes that the refusal of a shared ISO or GENC code names
+    (``_un_ranked``).
     """
-    validate_reporter_code(reporter_code, reporters=reporters)
+    _check_country(reporter_code, "reporter_code", REPORTER_REASON, reporters)
     validate_year(year)
     if partner_country_code is not None:
-        validate_country_code(
-            partner_country_code,
-            "partner_country_code",
-            reason=UN_PARTNER_REASON,
-            reporters=reporters,
-        )
+        _check_country(partner_country_code, "partner_country_code", UN_PARTNER_REASON, reporters)
     if hs6_code is not None:
-        validate_hs6_code(hs6_code)
+        validate_hs6_prefix(hs6_code)
 
 
 async def _un_releases(product_type: ProductType) -> Answer[list[UNTradeDataReleaseInfo]]:
@@ -1811,20 +1993,18 @@ async def _un_ranked(
 ) -> None:
     """Run a UN Trade task's argument checks; rank a shared ISO or GENC code's refusal.
 
-    ``check`` runs first with no reporters, before any request. A refusal of a country
-    code passes through unless the value is an ISO or GENC code several listed codes
-    share (``params.shared_three_letter_code``: ``"AUS"`` leads to ``A2`` and ``AS``).
-    For that one the flow's release list is read, which the task reads before its data
-    anyway, and ``check`` runs again with the list's reporters: the refusal names the
-    codes the list holds as reporters first, still before the data call. No rule on the
-    codes themselves ranks them: both lists hold ``AS`` and never ``A2`` (Australia),
-    ``NO`` and never ``N3`` (Norway), but ``F1`` and never ``FR`` (France), ``SR`` and
-    never ``SZ`` (Switzerland), and both ``GM`` and ``GE`` (Germany) for different years,
-    as the note "The UN data keeps codes discontinued in 1987" of
-    ``docs/upstream/OBSERVED.md`` has it. The list only ranks the refusal: when it cannot be
-    read (no key, a refused key, a spent quota, the network), the refusal is raised as
-    the first check made it, unranked, since a refused argument is refused whatever the
-    list does.
+    ``check`` runs first with no reporters, before any request. A refusal passes through unless
+    the value is an ISO or GENC code several listed codes share
+    (``params.shared_three_letter_code``: ``"AUS"`` leads to ``A2`` and ``AS``). For that one the
+    flow's release list is read, which the task reads before its data anyway, and ``check`` runs
+    again with the list's reporters: the refusal names the codes the list holds as reporters
+    first, still before the data call. No rule on the codes themselves ranks them: both lists
+    hold ``AS`` and never ``A2`` (Australia), ``NO`` and never ``N3`` (Norway), but ``F1`` and
+    never ``FR`` (France), ``SR`` and never ``SZ`` (Switzerland), and both ``GM`` and ``GE``
+    (Germany) for different years, as the note "The UN data keeps codes discontinued in 1987" of
+    ``docs/upstream/OBSERVED.md`` has it. The list only ranks the refusal: when it cannot be read
+    (no key, a refused key, a spent quota, the network), the refusal is raised as the first check
+    made it, unranked, since a refused argument is refused whatever the list does.
 
     Args:
         product_type: The flow whose list ranks the codes: ``ProductType.X`` for the
@@ -1833,19 +2013,17 @@ async def _un_ranked(
             ``lambda reporters: _un_check("AUS", 2019, None, None, reporters)``.
 
     Raises:
-        UnknownCode: A country code, a six-digit ``hs6_code``, the packaged lists lack;
-            for a shared ISO or GENC code ranked by the release list's reporters, or in
-            the countries list's order when the list cannot be read. Never the list's
-            own error: a ``ConfigError``, ``AuthError``, ``RateLimitError`` or
-            ``TransportError`` from reading it gives way to the refusal.
+        UnknownCode: A country code is an ISO or GENC code; the codes of a shared one are
+            ranked by the release list's reporters, or in the countries list's order when the
+            list cannot be read. Never the list's own error: a ``ConfigError``, ``AuthError``,
+            ``RateLimitError`` or ``TransportError`` from reading it gives way to the refusal.
         InvalidRequestError: Another argument is not valid.
     """
     refused: UnknownCode | None = None
     try:
         check(None)
     except UnknownCode as unknown:
-        shared = shared_three_letter_code(unknown.value)
-        if unknown.param not in {"reporter_code", "partner_country_code"} or not shared:
+        if not shared_three_letter_code(unknown.value):
             raise
         refused = unknown
     if refused is None:
@@ -1912,6 +2090,8 @@ def _un_release_of(
     flow: str,
     operation: str,
     data: str | None = None,
+    *,
+    looked_up: str = "",
 ) -> UNTradeDataReleaseInfo | str:
     """The reporter-year's record in the flow's UN release list, a no-data note, or a refusal.
 
@@ -1942,6 +2122,8 @@ def _un_release_of(
         operation: The release-date operation, for the message.
         data: What was asked for when the list is another flow's, e.g. ``"re-exports"``;
             ``None`` for the flow itself.
+        looked_up: What a refusal says of the call's look-ups (``_looked_up``), an empty
+            text where the packaged lists hold every code.
 
     Returns:
         The reporter-year's record, or the note on a reporter-year the list lacks at or
@@ -1965,8 +2147,8 @@ def _un_release_of(
     asked = data or flow
     listed = {r.statistical_year for r in releases if r.reporter_code == reporter_code}
     when = (
-        f" {_RELEASE_LIST_READ} It was fetched at {fetched:%Y-%m-%d %H:%M} UTC and is kept "
-        "for a day; a reporter-year released since then is refused until it is fetched again."
+        f" {looked_up}{_RELEASE_LIST_READ} It was fetched at {fetched:%Y-%m-%d %H:%M} UTC and is "
+        "kept for a day; a reporter-year released since then is refused until it is fetched again."
     )
     own = (
         f" GATS publishes no UN Trade release list for {asked}: the package read the {flow} "
@@ -2004,19 +2186,22 @@ def _un_release_of(
 
 
 async def _un_release(
-    product_type: ProductType, reporter_code: str, year: int, data: str | None = None
+    product_type: ProductType, reporter_code: str, year: int, data: str | None, looked_up: str
 ) -> tuple[UNTradeDataReleaseInfo | str, datetime]:
     """The reporter-year's record in the UN release list of ``product_type``, or a no-data note.
 
-    The list comes from the client's cache when it holds it, and its time, the second
-    value, is the cache's stored time on a hit, else the time it arrived; ``data`` names
-    what was asked for when the list is another flow's, e.g. ``"re-exports"``, and then a
-    reporter-year the list lacks is always refused. See ``_un_release_of``.
+    The list comes from the client's cache when it holds it, and its time, the second value, is
+    the cache's stored time on a hit, else the time it arrived; ``data`` names what was asked for
+    when the list is another flow's, e.g. ``"re-exports"``, and then a reporter-year the list
+    lacks is always refused; ``looked_up`` is what a refusal says of the call's look-ups. See
+    ``_un_release_of``.
     """
     listed = await _un_releases(product_type)
     releases, fetched = listed.payload, listed.retrieved_at
     flow, operation = UN_RELEASE_LISTS[product_type]
-    release = _un_release_of(reporter_code, year, releases, fetched, flow, operation, data)
+    release = _un_release_of(
+        reporter_code, year, releases, fetched, flow, operation, data, looked_up=looked_up
+    )
     return release, fetched
 
 
@@ -2045,18 +2230,18 @@ def _un_meta(
 ) -> ResultMeta:
     """``ResultMeta`` of a UN Trade data task: ``vintage`` the reporter-year's release time.
 
-    ``vintage`` is the release record's ``releaseTimeStamp`` as upstream states it, the
-    naive time written back with ``isoformat()``: ``"2020-06-03T05:50:46"`` for Iceland's
-    2019 exports. ``published_at`` is that time, naive as FAS prints it, with
-    ``published_at_naive`` set (sdk-core ADR-0041, decision 2). ``release`` is ``None`` for
-    the re-exports, whose list is the exports': it states the exports' release, not the
-    re-exports', so ``vintage`` and ``published_at`` stay empty (sdk-core ADR-0060, decisions
-    2 and 8). A filter left ``None`` is left out of ``request``. ``retrieved_at`` is the
-    oldest of the call's two reads, the release list's and the year's, as the client gives
-    each (conventions §4). A full ``hs6_code`` is named by the packaged HS6 list, so an
-    answer without rows names it too; a prefix names nothing of its own, and the rows' codes
-    name themselves (``NamedBy``). ``notes`` say what no record does, a reporter-year
-    without data, whose ``release`` is ``None`` too.
+    ``vintage`` is the release record's ``releaseTimeStamp`` as upstream states it, the naive
+    time written back with ``isoformat()``: ``"2020-06-03T05:50:46"`` for Iceland's 2019 exports.
+    ``published_at`` is that time, naive as FAS prints it, with ``published_at_naive`` set
+    (sdk-core ADR-0041, decision 2). ``release`` is ``None`` for the re-exports, whose list is
+    the exports': it states the exports' release, not the re-exports', so ``vintage`` and
+    ``published_at`` stay empty (sdk-core ADR-0060, decisions 2 and 8). A filter left ``None`` is
+    left out of ``request``. ``retrieved_at`` is the oldest of the call's two reads, the release
+    list's and the year's, as the client gives each (conventions §4). A full ``hs6_code`` is
+    named by the packaged HS6 list, or by GATS's own where the call looked it up, so an answer
+    without rows names it too; a prefix names nothing of its own, and the rows' codes name
+    themselves (``NamedBy``). ``notes`` say what no record does, a reporter-year without data,
+    whose ``release`` is ``None`` too.
     """
     named = HS6_CODES.name_of(hs6_code) if hs6_code is not None else None
     published_at = None if release is None else release.release_time_stamp
@@ -2088,10 +2273,11 @@ async def _un_year(
     partner_country_code: str | None,
     hs6_code: str | None,
 ) -> Result[list[UNTradeRecord]]:
-    """A UN Trade data task: the checks, the release list, then ``fetch`` for the year.
+    """A UN Trade data task: the checks, the look-ups, the release list, then ``fetch``.
 
     The arguments are checked first, a shared ISO or GENC code ranked by the release list
-    (``_un_ranked``). Then the UN Trade release list of ``product_type`` is read
+    (``_un_ranked``), then the codes that the packaged lists lack are looked up
+    (``_look_up_un``). Then the UN Trade release list of ``product_type`` is read
     (``_un_release``): a reporter-year GATS holds no data for answers the empty list with
     its note and no data request. Else ``fetch`` asks for the reporter-year, and its records
     are kept by the two filters. ``meta.vintage`` is the reporter-year's release time where
@@ -2113,7 +2299,8 @@ async def _un_year(
         product_type,
         lambda reporters: _un_check(reporter_code, year, partner_country_code, hs6_code, reporters),
     )
-    release, listed_at = await _un_release(product_type, reporter_code, year, data)
+    looked_up = await _look_up_un(reporter_code, partner_country_code, hs6_code)
+    release, listed_at = await _un_release(product_type, reporter_code, year, data, looked_up)
     filters = (reporter_code, year, partner_country_code, hs6_code)
     if isinstance(release, str):
         return Result(data=[], meta=_un_meta(endpoint, None, listed_at, *filters, notes=[release]))
@@ -2134,38 +2321,43 @@ async def get_un_exports_async(
     """One reporter's exports in one year by partner and HS6 code, as UN Comtrade reported them.
 
     Upstream: "Commodity Export data as reported by UN COMTrade for a given year", at the HS6
-    level. One record per partner and HS6 code under GATS's own codes, not UN Comtrade's, with
-    four unit-of-measure ids (``list_units_of_measure``), ``quantity1``, ``quantity2`` and
-    ``value`` (the snapshot names no currency). The feed is frozen at statistical year 2019,
-    last released on 2021-01-18. At most 2 requests, 8 attempts with retries: the exports
-    release list (``GATSData_GetUNTradeExportDataReleaseInfo``, kept by the client for a day),
-    then the year (``GATSData_GetUNTradeExports``). A year after the list's latest raises
-    ``NotFoundError``; a reporter-year it lacks before then gives an empty list with a note and
-    no data request. ``meta.vintage`` is the reporter-year's release time in that list
-    (``"2020-06-03T05:50:46"`` for Iceland 2019); ``meta.published_at`` is that time, naive.
+    level. One record per partner and HS6 code under GATS's own codes, not UN Comtrade's, with four
+    unit-of-measure ids (``list_units_of_measure``), ``quantity1``, ``quantity2`` and ``value``
+    (the snapshot names no currency). The feed is frozen at statistical year 2019, last released on
+    2021-01-18. At most 4 requests, 16 attempts with retries: GATS's own countries and HS6 lists
+    for a code that the packaged ones lack, the exports release list
+    (``GATSData_GetUNTradeExportDataReleaseInfo``, kept for a day), then the year
+    (``GATSData_GetUNTradeExports``). A year after the list's latest raises ``NotFoundError``; a
+    reporter-year it lacks before then gives an empty list with a note and no data request.
+    ``meta.vintage`` is the reporter-year's release time in that list; ``meta.published_at`` is
+    that time, naive.
 
     Args:
         reporter_code: The reporting country, GATS's two-character code, not ISO, as
             ``list_countries`` lists it, e.g. ``"IC"`` (Iceland), ``"IN"`` (India, upstream's
-            example, to 2016), ``"AS"`` (Australia, to 2016). An unknown code is refused before
-            either request, naming up to three close codes (``"ISL"`` leads to ``"IC"``), or
-            pointing to ``list_countries``; the Census tasks' discontinuation check does not
-            apply. An ISO or GENC code several listed codes share is refused once the release
-            list is read, naming first the codes the list holds as reporters: ``"AUS"`` names
-            ``"AS"``, the code the UN data uses, before ``"A2"``; ``"FRA"`` names ``"F1"``
-            before ``"FR"``; unranked when the list cannot be read.
+            example, to 2016), ``"AS"`` (Australia, to 2016). A code that the packaged list lacks
+            costs one request for GATS's own list, kept a day, and is refused, naming the closest
+            codes, where that list lacks it too; the Census tasks' discontinuation check does not
+            apply. An ISO or GENC code is refused without a request, naming GATS's (``"ISL"`` leads
+            to ``"IC"``), but one that several listed codes share once the release list is read,
+            naming first the codes the list holds as reporters: ``"AUS"`` names ``"AS"``, the code
+            the UN data uses, before ``"A2"``; ``"FRA"`` names ``"F1"`` before ``"FR"``; unranked
+            when the list cannot be read.
         year: The statistical year, four digits, e.g. ``2019``; the release lists run
             from 1989 to 2019.
-        partner_country_code: Keep only the records whose ``partnerCountryCode`` is this
-            code, one ``list_countries`` lists, e.g. ``"US"`` (United States, 298 of
-            Iceland's 2019 records), ``"NO"`` (Norway), ``"15"`` (Areas, not elsewhere
-            specified). ``None`` (the default) keeps every partner. Checked for membership in
-            the packaged list before either request, as ``reporter_code`` is.
-        hs6_code: Keep only the products whose HS6 code starts with this, 1 to 6 digits
-            as text: a full code ``list_hs6_commodities`` lists, such as ``"030444"``
-            (Codlet Fillets Frh/Ch), or a prefix such as ``"03"`` for chapter 03 or
-            ``"0304"`` for a heading. ``None`` (the default) keeps every product. Both
-            filters apply after the one data request.
+        partner_country_code: Keep only the records whose ``partnerCountryCode`` is this code, one
+            ``list_countries`` lists, e.g. ``"US"`` (United States, 298 of Iceland's 2019 records),
+            ``"NO"`` (Norway), ``"15"`` (Areas, not elsewhere specified). ``None`` (the default)
+            keeps every partner. Checked as ``reporter_code`` is, in the same list: a code that the
+            packaged list lacks costs one request for GATS's own list, kept a day, and is refused,
+            naming the closest codes, where that list lacks it too.
+        hs6_code: Keep only the products whose HS6 code starts with this, 1 to 6 digits as text: a
+            full code ``list_hs6_commodities`` lists, such as ``"030444"`` (Codlet Fillets Frh/Ch),
+            or a prefix such as ``"03"`` for chapter 03 or ``"0304"`` for a heading. ``None`` (the
+            default) keeps every product. Both filters apply after the one data request. A full
+            code that the packaged list lacks costs one request for GATS's own list, kept a day,
+            and is refused, naming the closest codes, where that list lacks it too; a prefix is
+            looked up in no list.
     """
     return await _un_year(
         api.get_un_trade_exports,
@@ -2191,34 +2383,39 @@ async def get_un_imports_async(
 
     Upstream: "Commodity Import data as reported by UN COMTrade for a given year", at the HS6
     level. One record per partner and HS6 code, the fields of an export record
-    (``get_un_exports``), under GATS's own codes. The feed is frozen at statistical year 2019,
-    last released on 2021-01-18. At most 2 requests, 8 attempts with retries: the imports
-    release list (``GATSData_GetUNTradeImportDataReleaseInfo``, kept by the client for a day),
-    then the year (``GATSData_GetUNTradeImports``), one answer however large. A year after the
-    list's latest raises ``NotFoundError``; a reporter-year it lacks before then gives an empty
-    list with a note naming the reporter's listed years and no data request. ``meta.vintage``
-    is the reporter-year's
-    release time in that list (``"2020-07-16T01:15:37"`` for Sao Tome and Principe 2019);
-    ``meta.published_at`` is that time, naive (``meta.published_at_naive``).
+    (``get_un_exports``), under GATS's own codes. The feed is frozen at statistical year 2019, last
+    released on 2021-01-18. At most 4 requests, 16 attempts with retries: GATS's own countries and
+    HS6 lists for a code that the packaged ones lack, the imports release list
+    (``GATSData_GetUNTradeImportDataReleaseInfo``, kept for a day), then the year
+    (``GATSData_GetUNTradeImports``), one answer however large. A year after the list's latest
+    raises ``NotFoundError``; a reporter-year it lacks before then gives an empty list with a note
+    naming the reporter's listed years and no data request. ``meta.vintage`` is the reporter-year's
+    release time in that list; ``meta.published_at`` is that time, naive
+    (``meta.published_at_naive``).
 
     Args:
         reporter_code: The reporting country, GATS's two-character code, not ISO, as
-            ``list_countries`` lists it, e.g. ``"TP"`` (Sao Tome and Principe), ``"IC"``
-            (Iceland), ``"AS"`` (Australia, to 2018). Checked as for ``get_un_exports``,
-            membership only and before either request, but for an ISO code several listed codes
-            share, refused once the imports list is read, its reporters named first (``"NOR"``
-            names ``"NO"`` before ``"N3"``).
+            ``list_countries`` lists it, e.g. ``"TP"`` (Sao Tome and Principe), ``"IC"`` (Iceland),
+            ``"AS"`` (Australia, to 2018). Checked as for ``get_un_exports``, membership only: a
+            code that the packaged list lacks costs one request for GATS's own list, kept a day,
+            and is refused, naming the closest codes, where that list lacks it too. An ISO code
+            that several listed codes share is refused once the imports list is read, its reporters
+            named first (``"NOR"`` names ``"NO"`` before ``"N3"``).
         year: The statistical year, four digits, e.g. ``2019``; the release lists run
             from 1989 to 2019.
-        partner_country_code: Keep only the records whose ``partnerCountryCode`` is this
-            code, one ``list_countries`` lists, e.g. ``"PO"`` (Portugal), ``"CH"`` (China),
-            ``"F1"`` (France). ``None`` (the default) keeps every partner. Checked for
-            membership in the packaged list before either request, as ``reporter_code`` is.
-        hs6_code: Keep only the products whose HS6 code starts with this, 1 to 6 digits
-            as text: a full code ``list_hs6_commodities`` lists, such as ``"100630"``
-            (Rice, Semi-Milled), or a prefix such as ``"10"`` for chapter 10 or ``"1006"``
-            for a heading. ``None`` (the default) keeps every product. Both filters apply
-            after the one data request.
+        partner_country_code: Keep only the records whose ``partnerCountryCode`` is this code, one
+            ``list_countries`` lists, e.g. ``"PO"`` (Portugal), ``"CH"`` (China), ``"F1"``
+            (France). ``None`` (the default) keeps every partner. Checked as ``reporter_code`` is,
+            in the same list: a code that the packaged list lacks costs one request for GATS's own
+            list, kept a day, and is refused, naming the closest codes, where that list lacks it
+            too.
+        hs6_code: Keep only the products whose HS6 code starts with this, 1 to 6 digits as text: a
+            full code ``list_hs6_commodities`` lists, such as ``"100630"`` (Rice, Semi-Milled), or
+            a prefix such as ``"10"`` for chapter 10 or ``"1006"`` for a heading. ``None`` (the
+            default) keeps every product. Both filters apply after the one data request. A full
+            code that the packaged list lacks costs one request for GATS's own list, kept a day,
+            and is refused, naming the closest codes, where that list lacks it too; a prefix is
+            looked up in no list.
     """
     return await _un_year(
         api.get_un_trade_imports,
@@ -2244,32 +2441,39 @@ async def get_un_reexports_async(
 
     Upstream: "Commodity Re-Export data as reported by UN COMTrade for a given year", at the HS6
     level. One record per partner and HS6 code, the fields of an export record
-    (``get_un_exports``). The feed is frozen at statistical year 2019, last released on
-    2021-01-18. At most 2 requests, 8 attempts with retries: the exports release list
+    (``get_un_exports``). The feed is frozen at statistical year 2019, last released on 2021-01-18.
+    At most 4 requests, 16 attempts with retries: GATS's own countries and HS6 lists for a code
+    that the packaged ones lack, the exports release list
     (``GATSData_GetUNTradeExportDataReleaseInfo``, kept by the client for a day), then the year
     (``GATSData_GetUNTradeReExports``). Upstream publishes no UN re-export release list, so the
     package checks the exports list, assuming that it holds for re-exports: a reporter-year it
-    lacks raises ``NotFoundError``. ``meta.vintage`` and ``meta.published_at`` stay empty,
-    since that list states the exports' release, not the re-exports'. A listed reporter-year
-    without re-exports gives an empty list.
+    lacks raises ``NotFoundError``. ``meta.vintage`` and ``meta.published_at`` stay empty, since
+    that list states the exports' release, not the re-exports'. A listed reporter-year without
+    re-exports gives an empty list.
 
     Args:
         reporter_code: The reporting country, GATS's two-character code, not ISO, as
             ``list_countries`` lists it, e.g. ``"MC"`` (Macau), ``"IC"`` (Iceland), ``"IN"``
             (India, upstream's example, to 2016). Checked as for ``get_un_exports``, membership
-            only and before either request, but for an ISO code several listed codes share,
-            refused once the exports list is read, its reporters named first.
+            only: a code that the packaged list lacks costs one request for GATS's own list, kept a
+            day, and is refused, naming the closest codes, where that list lacks it too. An ISO
+            code that several listed codes share is refused once the exports list is read, its
+            reporters named first.
         year: The statistical year, four digits, e.g. ``2019``; the release lists run
             from 1989 to 2019.
-        partner_country_code: Keep only the records whose ``partnerCountryCode`` is this
-            code, one ``list_countries`` lists, e.g. ``"HK"`` (Hong Kong), ``"CH"`` (China),
-            ``"AS"`` (Australia). ``None`` (the default) keeps every partner. Checked for
-            membership in the packaged list before either request, as ``reporter_code`` is.
-        hs6_code: Keep only the products whose HS6 code starts with this, 1 to 6 digits
-            as text: a full code ``list_hs6_commodities`` lists, such as ``"220421"``
-            (Grape Wines , < 2L), or a prefix such as ``"22"`` for chapter 22 or ``"2204"``
-            for a heading. ``None`` (the default) keeps every product. Both filters apply
-            after the one data request.
+        partner_country_code: Keep only the records whose ``partnerCountryCode`` is this code, one
+            ``list_countries`` lists, e.g. ``"HK"`` (Hong Kong), ``"CH"`` (China), ``"AS"``
+            (Australia). ``None`` (the default) keeps every partner. Checked as ``reporter_code``
+            is, in the same list: a code that the packaged list lacks costs one request for GATS's
+            own list, kept a day, and is refused, naming the closest codes, where that list lacks
+            it too.
+        hs6_code: Keep only the products whose HS6 code starts with this, 1 to 6 digits as text: a
+            full code ``list_hs6_commodities`` lists, such as ``"220421"`` (Grape Wines , < 2L), or
+            a prefix such as ``"22"`` for chapter 22 or ``"2204"`` for a heading. ``None`` (the
+            default) keeps every product. Both filters apply after the one data request. A full
+            code that the packaged list lacks costs one request for GATS's own list, kept a day,
+            and is refused, naming the closest codes, where that list lacks it too; a prefix is
+            looked up in no list.
     """
     return await _un_year(
         api.get_un_trade_re_exports,
@@ -2290,7 +2494,7 @@ def _un_release_dates_check(
 ) -> None:
     """The filters of ``get_un_release_dates``, those given; ``reporters`` as for ``_un_check``."""
     if reporter_code is not None:
-        validate_reporter_code(reporter_code, reporters=reporters)
+        _check_country(reporter_code, "reporter_code", REPORTER_REASON, reporters)
     if statistical_year is not None:
         validate_year(statistical_year, "statistical_year")
 
@@ -2306,34 +2510,37 @@ async def get_un_release_dates_async(
 
     One record per reporter and statistical year, newest year first and reporters in code order
     within a year: ``statistical_year`` (``"2019"``), ``product_type``, ``reporter_code`` and
-    ``release_time_stamp``, the time of the reporter-year's latest release as upstream states
-    it, without a time zone (``2020-06-03T05:50:46`` for Iceland's 2019 exports). The UN Trade
-    feed is frozen: the lists cover 1989 to 2019, and their newest release time is 2021-01-18.
-    The three UN data tasks check a reporter-year against this list, and the exports and
-    imports tasks give its time as ``meta.vintage``; the re-exports task gives none. One request,
-    kept by the client for a day, the filters applied after it; ``meta.retrieved_at`` is when it
-    was fetched. ``meta.published_at`` and ``meta.vintage`` stay empty: the list is no single
-    release.
+    ``release_time_stamp``, the time of the reporter-year's latest release as upstream states it,
+    without a time zone (``2020-06-03T05:50:46`` for Iceland's 2019 exports). The UN Trade feed is
+    frozen: the lists cover 1989 to 2019, and their newest release time is 2021-01-18. The three UN
+    data tasks check a reporter-year against this list, and the exports and imports tasks give its
+    time as ``meta.vintage``. At most 2 requests, 8 attempts with retries: GATS's own countries
+    list for a code that the packaged one lacks, then the release list, kept for a day, the filters
+    applied after it; ``meta.retrieved_at`` is when it was fetched. ``meta.published_at`` and
+    ``meta.vintage`` stay empty: the list is no single release.
 
     Args:
         product_type: Which list, by upstream's ``productType`` code: ``"X"`` exports
             (``GATSData_GetUNTradeExportDataReleaseInfo``), ``"M"`` imports
             (``GATSData_GetUNTradeImportDataReleaseInfo``).
         reporter_code: Keep only this reporter's years, GATS's two-character code as
-            ``list_countries`` lists it, e.g. ``"IC"`` (Iceland, 31 years, 1989 to
-            2019), ``"MC"`` (Macau, 12 years), ``"IN"`` (India, to 2016). Checked
-            against the packaged list, membership only; an ISO code several listed
-            codes share is refused naming first the code the list holds (``"AUS"``
-            names ``"AS"``). ``None`` (the default) keeps every reporter.
+            ``list_countries`` lists it, e.g. ``"IC"`` (Iceland, 31 years, 1989 to 2019), ``"MC"``
+            (Macau, 12 years), ``"IN"`` (India, to 2016). Checked for membership only: a code that
+            the packaged list lacks costs one request for GATS's own list, kept a day, and is
+            refused, naming the closest codes, where that list lacks it too. An ISO code that
+            several listed codes share is refused naming first the code the release list holds
+            (``"AUS"`` names ``"AS"``). ``None`` (the default) keeps every reporter.
         statistical_year: Keep only the records whose ``statisticalYear`` is this year, four
             digits, e.g. ``2019`` (32 reporters), ``2016``. ``None`` (the default) keeps
-            every year. Both filters apply after the one request.
+            every year. Both filters apply once the release list is read.
     """
     code = _product_type(product_type)
     await _un_ranked(
         code,
         lambda reporters: _un_release_dates_check(reporter_code, statistical_year, reporters),
     )
+    if reporter_code is not None:
+        await _look_up_country(reporter_code, "reporter_code", REPORTER_REASON)
     listed = await _un_releases(code)
     releases, retrieved_at = listed.payload, listed.retrieved_at
     year = None if statistical_year is None else f"{statistical_year:04d}"
@@ -2397,7 +2604,7 @@ async def list_countries_async(
     ``"CH"`` China, ``"MX"`` Mexico, ``"JA"`` Japan, ``"IC"`` Iceland; aggregates such as
     ``"01"`` Caribbean,nes have no GENC code. 26 carry a ``discontinued_on`` month. For
     the 7 that are no other record's ``country_parent_code``, a Census task answers a later
-    month with the empty list and a note, sending no request (``"D1"`` Denmark,
+    month with the empty list and a note, requesting no data (``"D1"`` Denmark,
     ``"198712"``); the 19 parents among them pass for every
     month (``"SZ"`` Switzerland, the parent of ``"SR"`` Switzerland and ``"LS"``
     Liechtenstein). ``meta.retrieved_at`` is when the package fetched the list

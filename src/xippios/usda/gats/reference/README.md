@@ -18,15 +18,18 @@ fetch, to the second, as `PackagedList.write` wrote it into the file's `fetched`
 GATS's one id list, `unitsOfMeasure`, makes `UnitOfMeasureId` in `enums.py`
 (`UnitOfMeasureId.KILOGRAMS == 47`; the name "Crates" of ids 33 and 105 gives `CRATES_33`
 and `CRATES_105`); regions, countries, HS6 commodities and customs districts are tables,
-not enums. `params` checks the Census `partner_code` and the UN Trade `reporter_code`
-and `partner_code` against `countries.json`, the customs-district filter against
-`customsDistricts.json` and a six-digit `hs6_code` against `HS6Commodities.json`, before
-any call, since GATS answers an unknown code with an empty list; the five `list_*` tasks
-answer from the files without a call. The HS10 list, `GATSData_GetCommodities` (24,936
+not enums. The data tasks check the Census `partner_code` and the UN Trade `reporter_code`
+and `partner_country_code` against `countries.json`, the customs-district filter against
+`customsDistricts.json` and a six-digit `hs6_code` against `HS6Commodities.json`, since GATS
+answers an unknown code with an empty list. A code that its file holds needs no request; one that
+it lacks is looked up in GATS's own list, one request that the process keeps a day, and is
+refused where that list lacks it too (conventions §5). The five `list_*` tasks
+answer from the files without a call and show no newer code. The HS10 list, `GATSData_GetCommodities` (24,936
 records, about 7.6 MB of JSON), is not packaged: `list_commodities` fetches it live.
 Core's nightly comparison, which `tests/test_live.py` collects with `LIVE_LISTS`, fetches
 each list through its endpoint wrapper and fails on a code gone, new or changed, naming the
-codes and never a record.
+codes and never a record: until a refresh packages a new code, a call that names it reads GATS's
+own list.
 
 | File | Origin | Fetched |
 | --- | --- | --- |

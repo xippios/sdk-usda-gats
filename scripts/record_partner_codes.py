@@ -9,8 +9,9 @@ Island), children of ``AS``, through the exports, to tell whether ``AS``, which 
 records of ``A2`` (Australia), answers that child alone or the sum of its children; and the
 region codes ``05`` (Latin American Integration Association), ``13`` (US Miscellaneous
 Pacific Islands) and ``16`` (Southern African Customs Union) through the exports. Every code
-passes the task layer's check for the month, ``params.validate_partner_month``, which the run
-calls before any request.
+passes ``params.validate_country_code``, the check against the packaged list alone, and the
+year and the month their checks, which the run calls before any request: it looks no code up
+at GATS.
 
 That is ``LIMIT``, 8 requests with the key in ``DATA_GOV_API_KEY``, which the client reads
 when it sends and the run never reads. Each goes through this package's client, with its key,
@@ -43,7 +44,12 @@ from xippios.core import XippiosError
 from xippios.core.testing import Fixture, fixture_path, record
 
 from xippios.usda.gats._client import client
-from xippios.usda.gats.params import COUNTRIES, validate_partner_month
+from xippios.usda.gats.params import (
+    COUNTRIES,
+    validate_country_code,
+    validate_month,
+    validate_year,
+)
 
 YEAR = 2026
 """The year every recording asks for."""
@@ -190,8 +196,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--fixtures", type=Path, default=FIXTURES, help="the directory of the fixtures"
     )
     args = parser.parse_args(argv)
+    validate_year(YEAR)
+    validate_month(MONTH)
     for recording in RECORDINGS:
-        validate_partner_month(recording.code, YEAR, MONTH)
+        validate_country_code(recording.code, "partner_code")
     run = Run(args.fixtures)
     standing = [path for path in map(run.path_of, RECORDINGS) if path.exists()]
     if standing:

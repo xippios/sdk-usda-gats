@@ -421,9 +421,9 @@ server, per process.
 | `GATSData_GetCustomsDistricts` (`customsDistricts`) | `list_customs_districts(*, origin="packaged")`, packaged as `reference/customsDistricts.json`, which checks `customs_district_id`; read under `origin="upstream"`, and by the customs-district tasks for an id that the file lacks | `usda_gats_list_customs_districts` | alpha |
 
 All nineteen operations of the snapshot (`docs/upstream/`) are wrapped by twenty-three
-tasks, on xippios-core 0.5.x (`~=0.5.0`) and xippios-usda-fas 0.1.x (`~=0.1.0`): six Census
-data tasks, six month series, the Census release dates, four UN Trade tasks and six list
-tasks.
+tasks: six Census data tasks, six month series, the Census release dates, four UN Trade tasks
+and six list tasks. The package requires xippios-core 0.5.x from 0.5.6 on (`~=0.5.6`), the
+first that looks a newer code up, and xippios-usda-fas 0.1.x (`~=0.1.0`).
 Alpha: the public surface may change in a minor version before 1.0 (conventions §12);
 `CHANGELOG.md` lists every change. The UN Trade tasks wrap a frozen series (conventions
 §4): their rows name the feed's last release, 2021-01-18, as `docs/upstream/OBSERVED.md`
